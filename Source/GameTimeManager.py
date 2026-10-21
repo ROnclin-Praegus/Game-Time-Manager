@@ -239,7 +239,7 @@ class Game_Time_Manager:
                                 TEXT
                                 UNIQUE
                             )
-                            ''')
+                            ''')+0.
 
         try:
             self.cursor.execute("ALTER TABLE history ADD COLUMN game_name TEXT")
