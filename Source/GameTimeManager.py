@@ -26,18 +26,83 @@ else:
 
 # Port used for the command line to talk to the GUI
 IPC_PORT = 54321
-VERSION = "v1.3.0"
+VERSION = "v2.0.0"
 
 # Set modern theme globally
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
+
+# --- Neon palette, every color is (light mode, dark mode) ---
+BG = ("#e8eaf6", "#090a14")
+PANEL = ("#ffffff", "#11132a")
+FIELD = ("#f2f3fb", "#1a1d3a")
+LINE = ("#b9bee0", "#2e3366")
+TEXT = ("#15172e", "#e8eaff")
+MUTED = ("#5d6288", "#8a90c0")
+CYAN = ("#006a86", "#00e5ff")
+PINK = ("#b3136b", "#ff2e97")
+GREEN = ("#0b7a3b", "#2bff88")
+RED = ("#c01f35", "#ff4d5e")
+SELECT = ("#b5e6f3", "#0d4f6b")
+
+FONT = "Bahnschrift"
+MONO = "Consolas"
+
+# Button styles; a plain CTkButton is cyan through the theme below
+BTN_GREEN = dict(fg_color=("#e2f6ea", "#0c2a22"), hover_color=("#bfe9cf", "#124a36"), border_color=GREEN,
+                 text_color=GREEN)
+BTN_RED = dict(fg_color=("#fbe6e9", "#2c1020"), hover_color=("#f5c6cd", "#521a30"), border_color=RED, text_color=RED)
+BTN_GREY = dict(fg_color=FIELD, hover_color=("#d9dcf0", "#2a2f5a"), border_color=MUTED, text_color=MUTED)
+BTN_PINK = dict(fg_color=("#fbe4f0", "#2b0d2a"), hover_color=("#f5c3de", "#541645"), border_color=PINK,
+                text_color=PINK)
+
+for widget, colors in {
+    "CTk": dict(fg_color=BG),
+    "CTkToplevel": dict(fg_color=BG),
+    "CTkFrame": dict(corner_radius=4, fg_color=PANEL, top_fg_color=PANEL, border_color=LINE),
+    "CTkButton": dict(corner_radius=3, border_width=2, fg_color=("#e0f3f8", "#0b2438"),
+                      hover_color=("#b5e6f3", "#0f4560"), border_color=CYAN, text_color=CYAN),
+    "CTkLabel": dict(text_color=TEXT),
+    "CTkEntry": dict(corner_radius=3, fg_color=FIELD, border_color=LINE, text_color=TEXT,
+                     placeholder_text_color=MUTED),
+    "CTkCheckBox": dict(corner_radius=3, border_width=2, fg_color=CYAN, hover_color=PINK, border_color=MUTED,
+                        checkmark_color=BG, text_color=TEXT),
+    "CTkSwitch": dict(fg_color=LINE, progress_color=CYAN, button_color=TEXT, button_hover_color=PINK,
+                      text_color=TEXT),
+    "CTkOptionMenu": dict(corner_radius=3, fg_color=FIELD, button_color=LINE, button_hover_color=CYAN,
+                          text_color=TEXT),
+    "CTkComboBox": dict(corner_radius=3, fg_color=FIELD, border_color=LINE, button_color=LINE,
+                        button_hover_color=CYAN, text_color=TEXT),
+    "CTkScrollbar": dict(button_color=LINE, button_hover_color=CYAN),
+    "CTkSegmentedButton": dict(corner_radius=3, fg_color=FIELD, selected_color=SELECT, selected_hover_color=SELECT,
+                               unselected_color=FIELD, unselected_hover_color=LINE, text_color=TEXT),
+    "CTkTextbox": dict(corner_radius=3, border_width=1, fg_color=FIELD, border_color=LINE, text_color=TEXT,
+                       scrollbar_button_color=LINE, scrollbar_button_hover_color=CYAN),
+    "CTkScrollableFrame": dict(label_fg_color=PANEL),
+    "DropdownMenu": dict(fg_color=PANEL, hover_color=SELECT, text_color=TEXT),
+    "CTkFont": dict(family=FONT),
+}.items():
+    ctk.ThemeManager.theme[widget].update(colors)
+
+
+def pick(color):
+    """Current-mode value of a palette color, for plain tkinter widgets."""
+    return color[1] if ctk.get_appearance_mode() == "Dark" else color[0]
+
+
+def add_header(parent, text):
+    bar = ctk.CTkFrame(parent, corner_radius=0)
+    bar.pack(fill=tk.X)
+    ctk.CTkFrame(bar, width=5, height=24, corner_radius=0, fg_color=PINK).pack(side=tk.LEFT, padx=(15, 10), pady=10)
+    ctk.CTkLabel(bar, text=text.upper(), font=(FONT, 18, "bold")).pack(side=tk.LEFT, padx=(0, 15))
+    ctk.CTkFrame(parent, height=2, corner_radius=0, fg_color=CYAN).pack(fill=tk.X)
 
 
 class Game_Time_Manager:
     def __init__(self, root, initial_cmd=None):
         self.root = root
         self.root.title("Game Time Manager")
-        self.root.geometry("1000x550")
+        self.root.geometry("1120x640")
         self.root.resizable(False, False)
 
         self.running = False
@@ -64,104 +129,130 @@ class Game_Time_Manager:
         self.load_steam_settings()
         self.load_steam_cache()
 
+        # --- Header ---
+        header = ctk.CTkFrame(root, corner_radius=0)
+        header.pack(fill=tk.X)
+        ctk.CTkFrame(header, width=6, height=34, corner_radius=0, fg_color=PINK).pack(side=tk.LEFT, padx=(20, 12),
+                                                                                    pady=14)
+        ctk.CTkLabel(header, text="GAME", font=(FONT, 26, "bold")).pack(side=tk.LEFT)
+        ctk.CTkLabel(header, text="TIME", font=(FONT, 26, "bold"), text_color=CYAN).pack(side=tk.LEFT, padx=8)
+        ctk.CTkLabel(header, text="MANAGER", font=(FONT, 26, "bold")).pack(side=tk.LEFT)
+        self.version_label = ctk.CTkLabel(header, text=VERSION, font=(MONO, 12), text_color=PINK)
+        self.version_label.pack(side=tk.LEFT, padx=12, pady=(10, 0))
+
+        self.btn_settings = ctk.CTkButton(header, text="⚙ Settings", command=self.open_settings_dialog, width=95,
+                                          height=34)
+        self.btn_settings.pack(side=tk.RIGHT, padx=(5, 20))
+
+        self.btn_stats = ctk.CTkButton(header, text="📊 Stats", command=self.open_stats_dialog, width=95, height=34)
+        self.btn_stats.pack(side=tk.RIGHT, padx=5)
+
+        self.btn_games = ctk.CTkButton(header, text="🎮 Games", command=self.open_games_dialog, width=95, height=34)
+        self.btn_games.pack(side=tk.RIGHT, padx=5)
+
+        self.btn_report = ctk.CTkButton(header, text="📋 Report", command=self.open_report_dialog, width=95, height=34)
+        self.btn_report.pack(side=tk.RIGHT, padx=5)
+
+        ctk.CTkFrame(root, height=2, corner_radius=0, fg_color=CYAN).pack(fill=tk.X)
+
         # --- Layout Frames ---
         self.main_container = ctk.CTkFrame(root, fg_color="transparent")
-        self.main_container.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        self.main_container.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
 
-        # Left Frame
-        self.left_frame = ctk.CTkFrame(self.main_container, corner_radius=15)
-        self.left_frame.pack(side=tk.LEFT, padx=10, pady=10, fill=tk.Y)
+        self.left_frame = ctk.CTkFrame(self.main_container, border_width=1)
+        self.left_frame.pack(side=tk.LEFT, padx=(0, 20), fill=tk.Y)
 
-        # Right Frame
         self.right_frame = ctk.CTkFrame(self.main_container, fg_color="transparent")
-        self.right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(10, 0))
+        self.right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
-        # --- Left Frame Widgets (Game Time Manager) ---
-        self.game_name_label = ctk.CTkLabel(self.left_frame, text="", font=("Helvetica", 14, "bold"),
-                                            text_color="#3a7ebf", wraplength=250)
+        # --- Left Frame Widgets (Current Session) ---
+        self.state_label = ctk.CTkLabel(self.left_frame, text="● STANDBY", font=(FONT, 13, "bold"), text_color=MUTED)
+        self.state_label.pack(pady=(20, 10))
+
+        self.timer_frame = ctk.CTkFrame(self.left_frame, fg_color=BG, border_width=2)
+        self.timer_frame.pack(padx=20)
+        self.time_label = ctk.CTkLabel(self.timer_frame, text="00:00:00.00", font=(MONO, 40, "bold"),
+                                       text_color=MUTED)
+        self.time_label.pack(padx=18, pady=18)
+
+        self.game_name_label = ctk.CTkLabel(self.left_frame, text="", font=(FONT, 18, "bold"), text_color=CYAN,
+                                            wraplength=270)
         self.game_name_label.pack(pady=(15, 0))
 
-        self.tags_label = ctk.CTkLabel(self.left_frame, text="", font=("Helvetica", 11, "italic"), text_color="gray",
-                                       wraplength=250)
-        self.tags_label.pack()
-
-        self.time_label = ctk.CTkLabel(self.left_frame, text="00:00:00.00", font=("Helvetica", 35, "bold"))
-        self.time_label.pack(pady=15, padx=20)
+        self.tags_label = ctk.CTkLabel(self.left_frame, text="", font=(FONT, 12), text_color=PINK, wraplength=270)
+        self.tags_label.pack(pady=(0, 5))
 
         self.start_timestamp_label = ctk.CTkLabel(self.left_frame, text=f"Started: {self.current_start_str}",
-                                                  font=("Helvetica", 12))
+                                                  font=(MONO, 12), text_color=MUTED)
         self.start_timestamp_label.pack()
 
         self.end_timestamp_label = ctk.CTkLabel(self.left_frame, text=f"Ended: {self.current_end_str}",
-                                                font=("Helvetica", 12))
-        self.end_timestamp_label.pack(pady=(0, 15))
+                                                font=(MONO, 12), text_color=MUTED)
+        self.end_timestamp_label.pack(pady=(0, 10))
 
         button_frame = ctk.CTkFrame(self.left_frame, fg_color="transparent")
-        button_frame.pack(pady=10)
+        button_frame.pack(fill=tk.X, padx=16, pady=10)
+        button_frame.grid_columnconfigure((0, 1), weight=1, uniform="controls")
 
-        self.btn_start = ctk.CTkButton(button_frame, text="Start", command=self.start, width=60, fg_color="#28a745",
-                                       hover_color="#218838")
-        self.btn_start.pack(side=tk.LEFT, padx=5)
+        big = dict(height=42, font=(FONT, 15, "bold"))
+        self.btn_start = ctk.CTkButton(button_frame, text="START", command=self.start, **big, **BTN_GREEN)
+        self.btn_start.grid(row=0, column=0, padx=4, pady=4, sticky="ew")
 
-        self.btn_stop = ctk.CTkButton(button_frame, text="Stop", command=self.stop, width=60, fg_color="#dc3545",
-                                      hover_color="#c82333")
-        self.btn_stop.pack(side=tk.LEFT, padx=5)
+        self.btn_stop = ctk.CTkButton(button_frame, text="STOP", command=self.stop, **big, **BTN_RED)
+        self.btn_stop.grid(row=0, column=1, padx=4, pady=4, sticky="ew")
 
-        self.btn_save = ctk.CTkButton(button_frame, text="Save", command=self.save_to_table, width=60)
-        self.btn_save.pack(side=tk.LEFT, padx=5)
+        self.btn_save = ctk.CTkButton(button_frame, text="SAVE", command=self.save_to_table, **big)
+        self.btn_save.grid(row=1, column=0, padx=4, pady=4, sticky="ew")
 
-        self.btn_reset = ctk.CTkButton(button_frame, text="Reset", command=self.reset, width=60, fg_color="#6c757d",
-                                       hover_color="#5a6268")
-        self.btn_reset.pack(side=tk.LEFT, padx=5)
+        self.btn_reset = ctk.CTkButton(button_frame, text="RESET", command=self.reset, **big, **BTN_GREY)
+        self.btn_reset.grid(row=1, column=1, padx=4, pady=4, sticky="ew")
 
-        self.pizza_btn = ctk.CTkButton(
-            self.left_frame,
-            text="Send pizza hawaii to Nicolaï",
-            fg_color="#dc3545",
-            hover_color="#8b0000",
-            font=("Helvetica", 12, "bold"),
-            command=self.order_pizza
-        )
-        self.pizza_btn.pack(side=tk.BOTTOM, pady=20)
+        self.pizza_btn = ctk.CTkButton(self.left_frame, text="🍕 Send pizza hawaii to Nicolaï", height=36,
+                                       font=(FONT, 13, "bold"), command=self.order_pizza, **BTN_PINK)
+        self.pizza_btn.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=20)
 
         # --- Right Frame Widgets (Table & Export) ---
-        right_top_bar = ctk.CTkFrame(self.right_frame, fg_color="transparent")
-        right_top_bar.pack(fill=tk.X, pady=(0, 5))
-
-        ctk.CTkLabel(right_top_bar, text="History Log", font=("Helvetica", 14, "bold")).pack(side=tk.LEFT)
-
-        self.btn_settings = ctk.CTkButton(right_top_bar, text="⚙ Settings", command=self.open_settings_dialog, width=80,
-                                          font=("Helvetica", 12))
-        self.btn_settings.pack(side=tk.RIGHT)
-
-        self.btn_stats = ctk.CTkButton(right_top_bar, text="📊 Stats", command=self.open_stats_dialog, width=80,
-                                       font=("Helvetica", 12))
-        self.btn_stats.pack(side=tk.RIGHT, padx=5)
-
-        self.btn_games = ctk.CTkButton(right_top_bar, text="🎮 Games", command=self.open_games_dialog, width=80,
-                                       font=("Helvetica", 12))
-        self.btn_games.pack(side=tk.RIGHT, padx=5)
-
-        self.btn_report = ctk.CTkButton(right_top_bar, text="📋 Report", command=self.open_report_dialog, width=80,
-                                        font=("Helvetica", 12))
-        self.btn_report.pack(side=tk.RIGHT, padx=5)
+        ctk.CTkLabel(self.right_frame, text="HISTORY LOG", font=(FONT, 16, "bold")).pack(anchor="w", pady=(0, 8))
 
         # --- Treeview Base Styling ---
         style = ttk.Style()
         style.theme_use("default")
-        style.map('Treeview', background=[('selected', '#1f538d')])
-        style.configure("Treeview", borderwidth=0, rowheight=30, font=("Helvetica", 12))
-        style.configure("Treeview.Heading", borderwidth=1, font=("Helvetica", 12, "bold"))
+        style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.configure("Treeview", borderwidth=0, rowheight=32, font=(FONT, 12))
+        style.configure("Treeview.Heading", borderwidth=0, relief="flat", padding=6, font=(FONT, 12, "bold"))
         self.apply_theme_to_legacy_widgets()
+
+        # Packed before the table, so the table takes the space that is left
+        self.status_label = ctk.CTkLabel(self.right_frame, text="", font=(FONT, 13), text_color=GREEN)
+        self.status_label.pack(side=tk.BOTTOM)
+
+        bottom_buttons_frame = ctk.CTkFrame(self.right_frame, fg_color="transparent")
+        bottom_buttons_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(12, 4))
+        bottom_buttons_frame.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="actions")
+
+        self.btn_export = ctk.CTkButton(bottom_buttons_frame, text="Export", height=34, command=self.export_to_txt)
+        self.btn_export.grid(row=0, column=0, padx=(0, 4), sticky="ew")
+
+        self.btn_add_entry = ctk.CTkButton(bottom_buttons_frame, text="Add", height=34,
+                                           command=lambda: self.open_entry_dialog(is_edit=False))
+        self.btn_add_entry.grid(row=0, column=1, padx=4, sticky="ew")
+
+        self.btn_edit_entry = ctk.CTkButton(bottom_buttons_frame, text="Edit", height=34,
+                                            command=lambda: self.open_entry_dialog(is_edit=True))
+        self.btn_edit_entry.grid(row=0, column=2, padx=4, sticky="ew")
+
+        self.btn_delete_entry = ctk.CTkButton(bottom_buttons_frame, text="Delete", height=34,
+                                              command=self.delete_entry, **BTN_RED)
+        self.btn_delete_entry.grid(row=0, column=3, padx=(4, 0), sticky="ew")
 
         columns = ("game", "tags", "start", "end", "total")
         self.tree = ttk.Treeview(self.right_frame, columns=columns, show="headings", height=10)
 
-        self.tree.heading("game", text="Game Name")
-        self.tree.heading("tags", text="Tags")
-        self.tree.heading("start", text="Start Time")
-        self.tree.heading("end", text="End Time")
-        self.tree.heading("total", text="Total Time")
+        self.tree.heading("game", text="Game Name", anchor="w")
+        self.tree.heading("tags", text="Tags", anchor="w")
+        self.tree.heading("start", text="Start Time", anchor="w")
+        self.tree.heading("end", text="End Time", anchor="w")
+        self.tree.heading("total", text="Total Time", anchor="w")
 
         self.tree.column("game", width=140)
         self.tree.column("tags", width=130)
@@ -169,31 +260,7 @@ class Game_Time_Manager:
         self.tree.column("end", width=160)
         self.tree.column("total", width=100)
 
-        self.tree.pack(fill=tk.BOTH, expand=True, pady=5)
-
-        self.version_label = ctk.CTkLabel(self.right_frame, text=VERSION, font=("Helvetica", 10), text_color="gray")
-        self.version_label.pack(side=tk.BOTTOM, anchor="e", padx=5)
-
-        self.status_label = ctk.CTkLabel(self.right_frame, text="", font=("Helvetica", 12), text_color="#28a745")
-        self.status_label.pack(side=tk.BOTTOM, pady=2)
-
-        bottom_buttons_frame = ctk.CTkFrame(self.right_frame, fg_color="transparent")
-        bottom_buttons_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=5)
-
-        self.btn_export = ctk.CTkButton(bottom_buttons_frame, text="Export", command=self.export_to_txt)
-        self.btn_export.pack(side=tk.LEFT, expand=True, padx=2)
-
-        self.btn_add_entry = ctk.CTkButton(bottom_buttons_frame, text="Add",
-                                           command=lambda: self.open_entry_dialog(is_edit=False))
-        self.btn_add_entry.pack(side=tk.LEFT, expand=True, padx=2)
-
-        self.btn_edit_entry = ctk.CTkButton(bottom_buttons_frame, text="Edit",
-                                            command=lambda: self.open_entry_dialog(is_edit=True))
-        self.btn_edit_entry.pack(side=tk.LEFT, expand=True, padx=2)
-
-        self.btn_delete_entry = ctk.CTkButton(bottom_buttons_frame, text="Delete", fg_color="#dc3545",
-                                              hover_color="#c82333", command=self.delete_entry)
-        self.btn_delete_entry.pack(side=tk.LEFT, expand=True, padx=2)
+        self.tree.pack(fill=tk.BOTH, expand=True)
 
         self.load_history()
         self.update_clock()
@@ -215,14 +282,17 @@ class Game_Time_Manager:
 
     # --- Theme Adapting Function ---
     def apply_theme_to_legacy_widgets(self):
-        actual_mode = ctk.get_appearance_mode()
-        bg_color = "#2b2b2b" if actual_mode == "Dark" else "#ffffff"
-        fg_color = "white" if actual_mode == "Dark" else "black"
-        head_bg = "#444" if actual_mode == "Dark" else "#e0e0e0"
-
         style = ttk.Style()
-        style.configure("Treeview", background=bg_color, foreground=fg_color, fieldbackground=bg_color)
-        style.configure("Treeview.Heading", background=head_bg, foreground=fg_color)
+        style.configure("Treeview", background=pick(PANEL), foreground=pick(TEXT), fieldbackground=pick(PANEL))
+        style.map("Treeview", background=[("selected", pick(SELECT))], foreground=[("selected", pick(TEXT))])
+        style.configure("Treeview.Heading", background=pick(FIELD), foreground=pick(CYAN))
+        style.map("Treeview.Heading", background=[("active", pick(LINE))])
+
+    def show_running(self, running):
+        color = GREEN if running else MUTED
+        self.state_label.configure(text="● TRACKING" if running else "● STANDBY", text_color=color)
+        self.time_label.configure(text_color=color)
+        self.timer_frame.configure(border_color=GREEN if running else LINE)
 
     # --- Database Functions ---
     def setup_database(self):
@@ -315,13 +385,14 @@ class Game_Time_Manager:
     def prompt_backup_setup(self):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Backup Setup")
+        add_header(dialog, "Backup Setup")
         dialog.geometry("400x300")
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grab_set()
 
         ctk.CTkLabel(dialog, text="Database backup is not configured.\nWould you like to set it up now?",
-                     font=("Helvetica", 14)).pack(pady=20, padx=20)
+                     font=(FONT, 14)).pack(pady=20, padx=20)
 
         def open_settings():
             dialog.destroy()
@@ -335,10 +406,8 @@ class Game_Time_Manager:
         btn_frame = ctk.CTkFrame(dialog, fg_color="transparent")
         btn_frame.pack(pady=20)
 
-        ctk.CTkButton(btn_frame, text="Setup Backup", command=open_settings, fg_color="#28a745",
-                      hover_color="#218838").pack(side=tk.LEFT, padx=5)
-        ctk.CTkButton(btn_frame, text="Disable Backup", command=disable_backup, fg_color="#6c757d",
-                      hover_color="#5a6268").pack(side=tk.LEFT, padx=5)
+        ctk.CTkButton(btn_frame, text="Setup Backup", command=open_settings, **BTN_GREEN).pack(side=tk.LEFT, padx=5)
+        ctk.CTkButton(btn_frame, text="Disable Backup", command=disable_backup, **BTN_GREY).pack(side=tk.LEFT, padx=5)
 
         self.center_dialog(dialog)
 
@@ -372,7 +441,7 @@ class Game_Time_Manager:
         backup_dir = row[0] if row else None
 
         if not backup_dir or not os.path.exists(backup_dir):
-            self.status_label.configure(text="Backup failed: Path not found.", text_color="#dc3545")
+            self.status_label.configure(text="Backup failed: Path not found.", text_color=RED)
             return
 
         db_path = os.path.join(BASE_DIR, "Game Time.db")
@@ -402,13 +471,13 @@ class Game_Time_Manager:
             self.cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_backup', ?)",
                                 (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),))
             self.conn.commit()
-            self.status_label.configure(text=f"Backup successful!", text_color="#28a745")
+            self.status_label.configure(text=f"Backup successful!", text_color=GREEN)
 
             # Update label if settings dialog is open
             if hasattr(self, 'last_backup_label') and self.last_backup_label.winfo_exists():
                 self.last_backup_label.configure(text=f"Last successful backup: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         except Exception as e:
-            self.status_label.configure(text=f"Backup error: {str(e)}", text_color="#dc3545")
+            self.status_label.configure(text=f"Backup error: {str(e)}", text_color=RED)
 
     def import_backup(self):
         confirm = messagebox.askyesno("Confirm Import",
@@ -436,12 +505,12 @@ class Game_Time_Manager:
             self.load_history()
 
             messagebox.showinfo("Success", "Backup imported successfully!")
-            self.status_label.configure(text="Backup imported successfully!", text_color="#28a745")
+            self.status_label.configure(text="Backup imported successfully!", text_color=GREEN)
         except Exception as e:
             # Try to recover connection if possible
             self.setup_database()
             messagebox.showerror("Error", f"Failed to import backup: {str(e)}")
-            self.status_label.configure(text="Import failed.", text_color="#dc3545")
+            self.status_label.configure(text="Import failed.", text_color=RED)
 
     def load_history(self):
         for row in self.tree.get_children():
@@ -610,7 +679,7 @@ class Game_Time_Manager:
         if self.steam_auto_track_mode == "auto":
             self.steam_active_session_appid = appid
             self.start(cli_game_name=game_name)
-            self.status_label.configure(text=f"Steam: Auto-started tracking '{game_name}'", text_color="#3a7ebf")
+            self.status_label.configure(text=f"Steam: Auto-started tracking '{game_name}'", text_color=CYAN)
         else:
             self.steam_active_session_appid = appid
             self.open_pre_game_tracker(game_name, steam_appid=appid)
@@ -634,7 +703,7 @@ class Game_Time_Manager:
                 if self.last_detected_appid > 0 and self.running and self.steam_auto_stop:
                     if self.steam_active_session_appid == self.last_detected_appid or self.steam_active_session_appid is not None:
                         self.save_to_table()
-                        self.status_label.configure(text="Steam: Previous session saved on game switch.", text_color="#28a745")
+                        self.status_label.configure(text="Steam: Previous session saved on game switch.", text_color=GREEN)
 
                 self.last_detected_appid = current_appid
 
@@ -661,7 +730,7 @@ class Game_Time_Manager:
                 if self.steam_auto_stop and self.running:
                     if self.steam_active_session_appid == closed_appid or self.steam_active_session_appid is not None:
                         self.save_to_table()
-                        self.status_label.configure(text="Steam: Game closed, session saved!", text_color="#28a745")
+                        self.status_label.configure(text="Steam: Game closed, session saved!", text_color=GREEN)
                         self.steam_active_session_appid = None
 
         except Exception:
@@ -722,9 +791,9 @@ class Game_Time_Manager:
         elif cmd == "stop":
             if self.current_start_str != "--/--/---- --:--:--":
                 self.save_to_table()
-                self.status_label.configure(text="CLI Command: Stopped and Saved!", text_color="#3a7ebf")
+                self.status_label.configure(text="CLI Command: Stopped and Saved!", text_color=CYAN)
             else:
-                self.status_label.configure(text="CLI Command: Nothing to save.", text_color="#dc3545")
+                self.status_label.configure(text="CLI Command: Nothing to save.", text_color=RED)
 
     # --- Timer Functions ---
     def update_clock(self):
@@ -759,11 +828,12 @@ class Game_Time_Manager:
     def ask_game_name(self):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Start Timer")
+        add_header(dialog, "New Session")
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grab_set()
 
-        ctk.CTkLabel(dialog, text="Enter game name (optional):", font=("Helvetica", 12)).pack(pady=(15, 5))
+        ctk.CTkLabel(dialog, text="Enter game name (optional):", font=(FONT, 12)).pack(pady=(15, 5))
         entry = ctk.CTkEntry(dialog, width=200)
         entry.pack(padx=20)
         entry.focus_set()
@@ -771,7 +841,7 @@ class Game_Time_Manager:
         available_tags = self.get_all_tags()
         tag_vars = {}
         if available_tags:
-            ctk.CTkLabel(dialog, text="Select Tags:", font=("Helvetica", 12)).pack(pady=(15, 5))
+            ctk.CTkLabel(dialog, text="Select Tags:", font=(FONT, 12)).pack(pady=(15, 5))
             tags_frame = ctk.CTkScrollableFrame(dialog, height=80, width=200)
             tags_frame.pack(padx=20, pady=5)
 
@@ -794,8 +864,7 @@ class Game_Time_Manager:
         btn_frame = ctk.CTkFrame(dialog, fg_color="transparent")
         btn_frame.pack(pady=20)
         ctk.CTkButton(btn_frame, text="OK", command=on_ok, width=80).pack(side=tk.LEFT, padx=5)
-        ctk.CTkButton(btn_frame, text="Cancel", command=on_cancel, width=80, fg_color="#6c757d",
-                      hover_color="#5a6268").pack(side=tk.LEFT, padx=5)
+        ctk.CTkButton(btn_frame, text="Cancel", command=on_cancel, width=80, **BTN_GREY).pack(side=tk.LEFT, padx=5)
 
         dialog.bind("<Return>", on_ok)
         dialog.bind("<Escape>", on_cancel)
@@ -811,6 +880,7 @@ class Game_Time_Manager:
 
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Pre-Game Tracker")
+        add_header(dialog, "Pre-Game Tracker")
         dialog.resizable(False, False)
         dialog.transient(self.root)
 
@@ -828,18 +898,18 @@ class Game_Time_Manager:
         container.pack(fill="both", expand=True, padx=20, pady=20)
 
         # --- Build UI Elements ---
-        title_label = ctk.CTkLabel(container, text="Do you want to track time?", font=("Helvetica", 18, "bold"))
+        title_label = ctk.CTkLabel(container, text="Do you want to track time?", font=(FONT, 18, "bold"))
         title_label.pack(pady=(10, 15))
 
-        ctk.CTkLabel(container, text="Game Name:", font=("Helvetica", 12)).pack(pady=(5, 0))
+        ctk.CTkLabel(container, text="Game Name:", font=(FONT, 12)).pack(pady=(5, 0))
 
         game_name_display = ctk.CTkLabel(container,
                                          text=game_name if game_name else "Unknown Game",
-                                         font=("Helvetica", 16, "bold"),
-                                         text_color="#3a7ebf", wraplength=window_width - 80)
+                                         font=(FONT, 16, "bold"),
+                                         text_color=CYAN, wraplength=window_width - 80)
         game_name_display.pack(pady=(5, 15))
 
-        tags_label = ctk.CTkLabel(container, text="Select Tags (Optional):", font=("Helvetica", 12))
+        tags_label = ctk.CTkLabel(container, text="Select Tags (Optional):", font=(FONT, 12))
         tags_label.pack(pady=(5, 0))
 
         tags_frame = ctk.CTkFrame(container, fg_color="transparent")
@@ -857,7 +927,7 @@ class Game_Time_Manager:
                 ctk.CTkCheckBox(tags_frame, text=tag, variable=var, onvalue="on", offvalue="off").grid(
                     row=row_num, column=col_num, pady=4, padx=5, sticky="w")
         else:
-            ctk.CTkLabel(tags_frame, text="No tags found in DB.", text_color="gray").pack(pady=5)
+            ctk.CTkLabel(tags_frame, text="No tags found in DB.", text_color=MUTED).pack(pady=5)
 
         def start_tracking():
             selected_tags = [tag for tag, var in tag_vars.items() if var.get() == "on"]
@@ -890,12 +960,12 @@ class Game_Time_Manager:
         btn_frame.grid_columnconfigure(0, weight=1)
         btn_frame.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkButton(btn_frame, text="Yes, Track", width=120, height=35, font=("Helvetica", 13, "bold"),
-                      fg_color="#28a745", hover_color="#218838", command=start_tracking).grid(row=0, column=0,
+        ctk.CTkButton(btn_frame, text="Yes, Track", width=120, height=35, font=(FONT, 13, "bold"),
+                      command=start_tracking, **BTN_GREEN).grid(row=0, column=0,
                                                                                               padx=(0, 10), sticky="e")
 
-        ctk.CTkButton(btn_frame, text="No", width=120, height=35, font=("Helvetica", 13, "bold"),
-                      fg_color="#dc3545", hover_color="#c82333", command=cancel_tracking).grid(row=0, column=1,
+        ctk.CTkButton(btn_frame, text="No", width=120, height=35, font=(FONT, 13, "bold"),
+                      command=cancel_tracking, **BTN_RED).grid(row=0, column=1,
                                                                                                padx=(10, 0), sticky="w")
 
         self.center_dialog(dialog)
@@ -922,10 +992,10 @@ class Game_Time_Manager:
 
                     if valid_tags:
                         self.status_label.configure(text=f"CLI: Started '{game_input}' with tags '{tags_input}'",
-                                                    text_color="#3a7ebf")
+                                                    text_color=CYAN)
                     else:
                         self.status_label.configure(text=f"CLI: Started '{game_input}' (Invalid tags ignored)",
-                                                    text_color="#3a7ebf")
+                                                    text_color=CYAN)
 
                 else:
                     res = self.ask_game_name()
@@ -948,6 +1018,7 @@ class Game_Time_Manager:
 
             self.start_time = time.time() - self.elapsed_time
             self.running = True
+            self.show_running(True)
             self.status_label.configure(text="")
 
     def stop(self):
@@ -955,6 +1026,7 @@ class Game_Time_Manager:
             self.current_end_str = time.strftime("%d/%m/%Y %H:%M:%S")
             self.end_timestamp_label.configure(text=f"Ended: {self.current_end_str}")
             self.running = False
+            self.show_running(False)
 
     def save_to_table(self):
         if self.current_start_str != "--/--/---- --:--:--":
@@ -983,14 +1055,14 @@ class Game_Time_Manager:
             self.start_timestamp_label.configure(text=f"Started: {self.current_start_str}")
             self.end_timestamp_label.configure(text=f"Ended: {self.current_end_str}")
 
-            self.status_label.configure(text="Saved to database and reset!", text_color="#28a745")
+            self.status_label.configure(text="Saved to database and reset!", text_color=GREEN)
 
     def export_to_txt(self):
         self.cursor.execute("SELECT game_name, tags, start_time, end_time, total_time FROM history ORDER BY id DESC")
         records = self.cursor.fetchall()
 
         if not records:
-            self.status_label.configure(text="Nothing to export.", text_color="#dc3545")
+            self.status_label.configure(text="Nothing to export.", text_color=RED)
             return
 
         filename = "Game_Time_Export.txt"
@@ -1004,10 +1076,11 @@ class Game_Time_Manager:
                 file.write(
                     f"Game: {game} | Tags: {tags} | Started: {record[2]} | Ended: {record[3]} | Total Time: {record[4]}\n")
 
-        self.status_label.configure(text=f"Successfully exported to {filename}", text_color="#28a745")
+        self.status_label.configure(text=f"Successfully exported to {filename}", text_color=GREEN)
 
     def reset(self):
         self.running = False
+        self.show_running(False)
         self.elapsed_time = 0
         self.current_start_str = "--/--/---- --:--:--"
         self.current_end_str = "--/--/---- --:--:--"
@@ -1019,7 +1092,7 @@ class Game_Time_Manager:
         self.time_label.configure(text="00:00:00.00")
         self.start_timestamp_label.configure(text=f"Started: {self.current_start_str}")
         self.end_timestamp_label.configure(text=f"Ended: {self.current_end_str}")
-        self.status_label.configure(text="Timer reset.", text_color="#3a7ebf")
+        self.status_label.configure(text="Timer reset.", text_color=CYAN)
 
     def order_pizza(self):
         webbrowser.open("https://www.dominos.nl/menu-pizza/pizza-hawaii-phaw")
@@ -1028,6 +1101,7 @@ class Game_Time_Manager:
     def open_stats_dialog(self):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Statistics Dashboard")
+        add_header(dialog, "Statistics Dashboard")
         dialog.geometry("850x780")
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -1058,21 +1132,20 @@ class Game_Time_Manager:
         tag_cb.grid(row=1, column=3, padx=5, pady=10)
 
         # Dynamic Total Time Label
-        total_time_label = ctk.CTkLabel(dialog, text="Total Time: 00:00:00.00", font=("Helvetica", 16, "bold"),
-                                        text_color="#3a7ebf")
+        total_time_label = ctk.CTkLabel(dialog, text="Total Time: 00:00:00.00", font=(FONT, 16, "bold"),
+                                        text_color=CYAN)
         total_time_label.pack(pady=5)
 
         # Charts Area
         charts_frame = ctk.CTkFrame(dialog, fg_color="transparent")
         charts_frame.pack(fill=tk.X, padx=20, pady=5)
 
-        actual_mode = ctk.get_appearance_mode()
-        canvas_bg = "#2b2b2b" if actual_mode == "Dark" else "#ffffff"
+        canvas_bg = pick(PANEL)
 
         # Game Pie Chart Container
         game_chart_frame = ctk.CTkFrame(charts_frame)
         game_chart_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5)
-        ctk.CTkLabel(game_chart_frame, text="Time Spent per Game", font=("Helvetica", 12, "bold")).pack(pady=(5, 0))
+        ctk.CTkLabel(game_chart_frame, text="Time Spent per Game", font=(FONT, 12, "bold")).pack(pady=(5, 0))
         game_canvas = tk.Canvas(game_chart_frame, width=250, height=250, bg=canvas_bg, highlightthickness=0)
         game_canvas.pack(pady=5)
         game_legend = ctk.CTkFrame(game_chart_frame, fg_color="transparent")
@@ -1081,7 +1154,7 @@ class Game_Time_Manager:
         # Tag Pie Chart Container
         tag_chart_frame = ctk.CTkFrame(charts_frame)
         tag_chart_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5)
-        ctk.CTkLabel(tag_chart_frame, text="Time Spent per Tag", font=("Helvetica", 12, "bold")).pack(pady=(5, 0))
+        ctk.CTkLabel(tag_chart_frame, text="Time Spent per Tag", font=(FONT, 12, "bold")).pack(pady=(5, 0))
         tag_canvas = tk.Canvas(tag_chart_frame, width=250, height=250, bg=canvas_bg, highlightthickness=0)
         tag_canvas.pack(pady=5)
         tag_legend = ctk.CTkFrame(tag_chart_frame, fg_color="transparent")
@@ -1091,16 +1164,16 @@ class Game_Time_Manager:
         table_frame = ctk.CTkFrame(dialog, fg_color="transparent")
         table_frame.pack(fill=tk.BOTH, expand=True, padx=25, pady=10)
 
-        ctk.CTkLabel(table_frame, text="Filtered Entries (Recent 20 max)", font=("Helvetica", 12, "bold")).pack(
+        ctk.CTkLabel(table_frame, text="Filtered Entries (Recent 20 max)", font=(FONT, 12, "bold")).pack(
             anchor="w")
 
         columns = ("game", "tags", "start", "total")
         stats_tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=8)
 
-        stats_tree.heading("game", text="Game Name")
-        stats_tree.heading("tags", text="Tags")
-        stats_tree.heading("start", text="Start Time")
-        stats_tree.heading("total", text="Total Time")
+        stats_tree.heading("game", text="Game Name", anchor="w")
+        stats_tree.heading("tags", text="Tags", anchor="w")
+        stats_tree.heading("start", text="Start Time", anchor="w")
+        stats_tree.heading("total", text="Total Time", anchor="w")
 
         stats_tree.column("game", width=180)
         stats_tree.column("tags", width=180)
@@ -1110,8 +1183,8 @@ class Game_Time_Manager:
         stats_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         # Chart Colors
-        chart_colors = ["#FF9999", "#66B2FF", "#99FF99", "#FFCC99", "#C2C2F0", "#FFB3E6", "#C4E17F", "#FF6666",
-                        "#FFD966", "#85E085"]
+        chart_colors = ["#00c8e0", "#ff2e97", "#8b5cff", "#1fd977", "#ffb020", "#3d8bff", "#ff6a3d", "#d14bff",
+                        "#b6d912", "#ff4d5e"]
 
         def time_to_seconds(t_str):
             try:
@@ -1213,7 +1286,7 @@ class Game_Time_Manager:
             total = sum(valid_items.values())
 
             if total <= 0:
-                canvas.create_text(125, 125, text="No Data Available", fill="gray", font=("Helvetica", 10))
+                canvas.create_text(125, 125, text="No Data Available", fill=pick(MUTED), font=(FONT, 12))
                 return
 
             start_angle = 0
@@ -1243,13 +1316,15 @@ class Game_Time_Manager:
                     h, m = divmod(int(val), 3600)
                     m, s = divmod(m, 60)
                     time_str = f"{h}h {m}m {s}s"
-                    ctk.CTkLabel(row, text=f"{key} ({time_str})", font=("Helvetica", 11)).pack(side=tk.LEFT)
+                    ctk.CTkLabel(row, text=f"{key} ({time_str})", font=(FONT, 11)).pack(side=tk.LEFT)
                 elif i == 7:
-                    ctk.CTkLabel(legend_frame, text="...and more", font=("Helvetica", 10, "italic"),
-                                 text_color="gray").pack(anchor="w")
+                    ctk.CTkLabel(legend_frame, text="...and more", font=(FONT, 10, "italic"),
+                                 text_color=MUTED).pack(anchor="w")
+
+            canvas.create_oval(75, 75, 175, 175, fill=canvas_bg, outline=canvas_bg)  # hole of the ring
 
         apply_btn = ctk.CTkButton(filter_frame, text="Apply Filters", command=update_stats, width=100,
-                                  fg_color="#28a745", hover_color="#218838")
+                                  **BTN_GREEN)
         apply_btn.grid(row=1, column=4, padx=15, pady=10)
 
         self.center_dialog(dialog)
@@ -1262,6 +1337,7 @@ class Game_Time_Manager:
     def open_games_dialog(self):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Games & DLC Management")
+        add_header(dialog, "Games & DLC")
         dialog.geometry("500x500")
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -1270,26 +1346,23 @@ class Game_Time_Manager:
         self.center_dialog(dialog)
 
         # Game Selection
-        ctk.CTkLabel(dialog, text="Select Game:", font=("Helvetica", 14, "bold")).pack(pady=(20, 5))
+        select_label = ctk.CTkLabel(dialog, text="Select Game:", font=(FONT, 14, "bold"))
+        select_label.pack(pady=(20, 5))
         
         games = self.get_all_games()
         if not games:
-            ctk.CTkLabel(dialog, text="No games found in history.", text_color="gray").pack(pady=10)
+            ctk.CTkLabel(dialog, text="No games found in history.", text_color=MUTED).pack(pady=10)
             ctk.CTkButton(dialog, text="Close", command=dialog.destroy).pack(pady=20)
             return
 
         # DLC Listbox and Frame
-        ctk.CTkLabel(dialog, text="DLCs for selected game:", font=("Helvetica", 12)).pack(pady=(20, 5))
+        ctk.CTkLabel(dialog, text="DLCs for selected game:", font=(FONT, 12)).pack(pady=(20, 5))
         
         listbox_frame = ctk.CTkFrame(dialog, fg_color="transparent")
         listbox_frame.pack(fill=tk.BOTH, expand=True, padx=20)
 
-        actual_mode = ctk.get_appearance_mode()
-        bg_color = "#2b2b2b" if actual_mode == "Dark" else "#ffffff"
-        fg_color = "white" if actual_mode == "Dark" else "black"
-
-        dlc_listbox = tk.Listbox(listbox_frame, bg=bg_color, fg=fg_color, selectbackground="#3a7ebf",
-                                 font=("Helvetica", 12), highlightthickness=0, borderwidth=1)
+        dlc_listbox = tk.Listbox(listbox_frame, bg=pick(FIELD), fg=pick(TEXT), selectbackground=pick(SELECT),
+                                 selectforeground=pick(TEXT), font=(FONT, 12), highlightthickness=0, borderwidth=0)
         dlc_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         def refresh_dlc_list(selected_game):
@@ -1346,7 +1419,7 @@ class Game_Time_Manager:
         ctk.CTkButton(move_btn_frame, text="▼", width=30, command=move_down).pack(pady=2)
 
         game_cb = ctk.CTkComboBox(dialog, values=games, command=refresh_dlc_list)
-        game_cb.pack(pady=5)
+        game_cb.pack(pady=5, after=select_label)
         game_cb.set(games[0])
         refresh_dlc_list(games[0])
 
@@ -1430,12 +1503,12 @@ class Game_Time_Manager:
         btn_frame.pack(pady=20)
         ctk.CTkButton(btn_frame, text="Add", command=add_dlc, width=80).pack(side=tk.LEFT, padx=5)
         ctk.CTkButton(btn_frame, text="Edit", command=edit_dlc, width=80).pack(side=tk.LEFT, padx=5)
-        ctk.CTkButton(btn_frame, text="Delete", command=delete_dlc, width=80, fg_color="#dc3545",
-                      hover_color="#c82333").pack(side=tk.LEFT, padx=5)
+        ctk.CTkButton(btn_frame, text="Delete", command=delete_dlc, width=80, **BTN_RED).pack(side=tk.LEFT, padx=5)
 
     def open_report_dialog(self):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Game Timeline Report")
+        add_header(dialog, "Timeline Report")
         dialog.geometry("600x700")
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -1444,15 +1517,16 @@ class Game_Time_Manager:
         self.center_dialog(dialog)
 
         # Game Selection
-        ctk.CTkLabel(dialog, text="Select Game:", font=("Helvetica", 14, "bold")).pack(pady=(20, 5))
+        select_label = ctk.CTkLabel(dialog, text="Select Game:", font=(FONT, 14, "bold"))
+        select_label.pack(pady=(20, 5))
         
         games = self.get_all_games()
         if not games:
-            ctk.CTkLabel(dialog, text="No games found in history.", text_color="gray").pack(pady=10)
+            ctk.CTkLabel(dialog, text="No games found in history.", text_color=MUTED).pack(pady=10)
             ctk.CTkButton(dialog, text="Close", command=dialog.destroy).pack(pady=20)
             return
 
-        report_text = ctk.CTkTextbox(dialog, width=550, height=500, font=("Courier New", 12))
+        report_text = ctk.CTkTextbox(dialog, width=550, height=430, font=(MONO, 12))
         report_text.pack(pady=10, padx=20)
 
         def generate_report(selected_game):
@@ -1577,7 +1651,7 @@ class Game_Time_Manager:
             report_text.configure(state="disabled")
 
         game_cb = ctk.CTkComboBox(dialog, values=games, command=generate_report, width=300)
-        game_cb.pack(pady=5)
+        game_cb.pack(pady=5, after=select_label)
         game_cb.set(games[0])
         generate_report(games[0])
 
@@ -1601,6 +1675,7 @@ class Game_Time_Manager:
     def open_settings_dialog(self, target_tab=None):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Settings")
+        add_header(dialog, "Settings")
         dialog.geometry("480x600")
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -1622,17 +1697,13 @@ class Game_Time_Manager:
             tabview.set(target_tab)
 
         # --- TAGS TAB ---
-        ctk.CTkLabel(tab_tags, text="Available Tags:", font=("Helvetica", 14, "bold")).pack(pady=(10, 5))
+        ctk.CTkLabel(tab_tags, text="Available Tags:", font=(FONT, 14, "bold")).pack(pady=(10, 5))
 
         listbox_frame = ctk.CTkFrame(tab_tags, fg_color="transparent")
         listbox_frame.pack(fill=tk.BOTH, expand=True, padx=10)
 
-        actual_mode = ctk.get_appearance_mode()
-        bg_color = "#2b2b2b" if actual_mode == "Dark" else "#ffffff"
-        fg_color = "white" if actual_mode == "Dark" else "black"
-
-        tag_listbox = tk.Listbox(listbox_frame, bg=bg_color, fg=fg_color, selectbackground="#3a7ebf",
-                                 font=("Helvetica", 12), highlightthickness=0, borderwidth=1)
+        tag_listbox = tk.Listbox(listbox_frame, bg=pick(FIELD), fg=pick(TEXT), selectbackground=pick(SELECT),
+                                 selectforeground=pick(TEXT), font=(FONT, 12), highlightthickness=0, borderwidth=0)
         tag_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         def refresh_listbox():
@@ -1687,11 +1758,10 @@ class Game_Time_Manager:
         tag_btn_frame.pack(pady=15)
         ctk.CTkButton(tag_btn_frame, text="Add", command=add_tag, width=70).pack(side=tk.LEFT, padx=5)
         ctk.CTkButton(tag_btn_frame, text="Edit", command=edit_tag, width=70).pack(side=tk.LEFT, padx=5)
-        ctk.CTkButton(tag_btn_frame, text="Delete", command=delete_tag, width=70, fg_color="#dc3545",
-                      hover_color="#c82333").pack(side=tk.LEFT, padx=5)
+        ctk.CTkButton(tag_btn_frame, text="Delete", command=delete_tag, width=70, **BTN_RED).pack(side=tk.LEFT, padx=5)
 
         # --- BACKUP TAB ---
-        ctk.CTkLabel(tab_backup, text="Backup Configuration", font=("Helvetica", 14, "bold")).pack(pady=(10, 15))
+        ctk.CTkLabel(tab_backup, text="Backup Configuration", font=(FONT, 14, "bold")).pack(pady=(10, 15))
 
         # Interval
         self.cursor.execute("SELECT value FROM settings WHERE key = 'backup_interval'")
@@ -1758,8 +1828,8 @@ class Game_Time_Manager:
             self.conn.commit()
             messagebox.showinfo("Success", "Backup settings saved!", parent=dialog)
 
-        ctk.CTkButton(tab_backup, text="Save Backup Settings", command=save_backup_settings,
-                      fg_color="#28a745", hover_color="#218838").pack(pady=10)
+        ctk.CTkButton(tab_backup, text="Save Backup Settings", width=190, command=save_backup_settings,
+                      **BTN_GREEN).pack(pady=10)
 
         # Last Backup Info
         self.cursor.execute("SELECT value FROM settings WHERE key = 'last_backup'")
@@ -1767,20 +1837,19 @@ class Game_Time_Manager:
         last_backup_time = row[0] if row else "Never"
 
         self.last_backup_label = ctk.CTkLabel(tab_backup, text=f"Last successful backup: {last_backup_time}",
-                                              font=("Helvetica", 11, "italic"), text_color="gray")
+                                              font=(FONT, 11, "italic"), text_color=MUTED)
         self.last_backup_label.pack(pady=(5, 10))
 
-        ctk.CTkButton(tab_backup, text="Perform Manual Backup", command=self.perform_backup,
-                      fg_color="#28a745", hover_color="#218838").pack(pady=5)
+        ctk.CTkButton(tab_backup, text="Perform Manual Backup", width=190, command=self.perform_backup,
+                      **BTN_GREEN).pack(pady=5)
 
-        ctk.CTkLabel(tab_backup, text="Manual Restore", font=("Helvetica", 12, "bold")).pack(pady=(10, 5))
-        ctk.CTkButton(tab_backup, text="Import Backup", command=self.import_backup,
-                      fg_color="#3a7ebf").pack(pady=5)
+        ctk.CTkLabel(tab_backup, text="Manual Restore", font=(FONT, 12, "bold")).pack(pady=(10, 5))
+        ctk.CTkButton(tab_backup, text="Import Backup", width=190, command=self.import_backup).pack(pady=5)
 
         # --- STEAM TAB ---
-        ctk.CTkLabel(tab_steam, text="Steam Integration", font=("Helvetica", 14, "bold")).pack(pady=(10, 5))
+        ctk.CTkLabel(tab_steam, text="Steam Integration", font=(FONT, 14, "bold")).pack(pady=(10, 5))
         ctk.CTkLabel(tab_steam, text="Automatically detect when you launch a game on Steam\nand fetch the game name without CMD/PowerShell.",
-                     font=("Helvetica", 11, "italic"), text_color="gray", justify="center").pack(pady=(0, 15))
+                     font=(FONT, 11, "italic"), text_color=MUTED, justify="center").pack(pady=(0, 15))
 
         # Main Switch
         steam_toggle_var = ctk.StringVar(value="on" if self.steam_detection_enabled else "off")
@@ -1794,14 +1863,14 @@ class Game_Time_Manager:
 
         steam_switch = ctk.CTkSwitch(tab_steam, text="Enable Steam Auto-Detection",
                                      variable=steam_toggle_var, onvalue="on", offvalue="off",
-                                     command=on_toggle_switch, font=("Helvetica", 12, "bold"))
+                                     command=on_toggle_switch, font=(FONT, 12, "bold"))
         steam_switch.pack(pady=10, padx=20, anchor="w")
 
         # Options Container Frame
         steam_options_frame = ctk.CTkFrame(tab_steam, fg_color="transparent")
         steam_options_frame.pack(fill="x", padx=20, pady=5)
 
-        ctk.CTkLabel(steam_options_frame, text="When a Steam game starts:", font=("Helvetica", 12, "bold")).pack(anchor="w", pady=(5, 2))
+        ctk.CTkLabel(steam_options_frame, text="When a Steam game starts:", font=(FONT, 12, "bold")).pack(anchor="w", pady=(5, 2))
 
         launch_mode_var = ctk.StringVar(value="Prompt with Pre-Game Tracker" if self.steam_auto_track_mode == "prompt" else "Start timer automatically")
         launch_menu = ctk.CTkOptionMenu(steam_options_frame,
@@ -1827,17 +1896,17 @@ class Game_Time_Manager:
 
             messagebox.showinfo("Success", "Steam settings saved!", parent=dialog)
 
-        ctk.CTkButton(steam_options_frame, text="Save Steam Settings", command=save_steam_settings,
-                      fg_color="#28a745", hover_color="#218838").pack(pady=(12, 10))
+        ctk.CTkButton(steam_options_frame, text="Save Steam Settings", width=190, command=save_steam_settings,
+                      **BTN_GREEN).pack(pady=(12, 10))
 
         # Status & Diagnostic Box
         diag_frame = ctk.CTkFrame(tab_steam, corner_radius=10)
         diag_frame.pack(fill="x", padx=20, pady=(10, 5))
 
-        ctk.CTkLabel(diag_frame, text="Live Steam Status", font=("Helvetica", 12, "bold")).pack(pady=(8, 2))
+        ctk.CTkLabel(diag_frame, text="Live Steam Status", font=(FONT, 12, "bold")).pack(pady=(8, 2))
 
         status_text_var = tk.StringVar(value="Checking Steam status...")
-        status_display = ctk.CTkLabel(diag_frame, textvariable=status_text_var, font=("Helvetica", 11), text_color="#3a7ebf", wraplength=380)
+        status_display = ctk.CTkLabel(diag_frame, textvariable=status_text_var, font=(FONT, 11), text_color=CYAN, wraplength=380)
         status_display.pack(pady=2, padx=10)
 
         def check_current_status():
@@ -1874,7 +1943,7 @@ class Game_Time_Manager:
         check_current_status()
 
         # --- APPEARANCE TAB ---
-        ctk.CTkLabel(tab_appearance, text="UI Theme:", font=("Helvetica", 14, "bold")).pack(pady=(30, 10))
+        ctk.CTkLabel(tab_appearance, text="UI Theme:", font=(FONT, 14, "bold")).pack(pady=(30, 10))
 
         def change_theme_event(new_mode):
             # 1. Release the grab lock temporarily so the app doesn't freeze during the heavy redraw
@@ -1885,10 +1954,8 @@ class Game_Time_Manager:
                 ctk.set_appearance_mode(new_mode)
                 self.apply_theme_to_legacy_widgets()
 
-                curr_mode = ctk.get_appearance_mode()
-                new_bg = "#2b2b2b" if curr_mode == "Dark" else "#ffffff"
-                new_fg = "white" if curr_mode == "Dark" else "black"
-                tag_listbox.configure(bg=new_bg, fg=new_fg)
+                tag_listbox.configure(bg=pick(FIELD), fg=pick(TEXT), selectbackground=pick(SELECT),
+                                      selectforeground=pick(TEXT))
 
                 def restore_focus_and_lock():
                     # 3. Force the window back to the front and re-apply the grab lock
@@ -1918,17 +1985,18 @@ class Game_Time_Manager:
         if is_edit:
             selected_items = self.tree.selection()
             if not selected_items:
-                self.status_label.configure(text="Select an entry to edit first.", text_color="#dc3545")
+                self.status_label.configure(text="Select an entry to edit first.", text_color=RED)
                 return
             selected_item = selected_items[0]
 
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Edit Entry" if is_edit else "Add Manual Entry")
+        add_header(dialog, "Edit Entry" if is_edit else "Add Entry")
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grab_set()
 
-        ctk.CTkLabel(dialog, text="Game Name (Optional)", font=("Helvetica", 12)).pack(pady=(15, 2))
+        ctk.CTkLabel(dialog, text="Game Name (Optional)", font=(FONT, 12)).pack(pady=(15, 2))
         game_entry = ctk.CTkEntry(dialog, width=200)
         game_entry.pack()
 
@@ -1943,7 +2011,7 @@ class Game_Time_Manager:
                 current_tags_list = [t.strip() for t in vals[1].split(",")]
 
         if available_tags:
-            ctk.CTkLabel(dialog, text="Select Tags:", font=("Helvetica", 12)).pack(pady=(10, 0))
+            ctk.CTkLabel(dialog, text="Select Tags:", font=(FONT, 12)).pack(pady=(10, 0))
             tags_frame = ctk.CTkScrollableFrame(dialog, height=80, width=200)
             tags_frame.pack(padx=20, pady=5)
 
@@ -1955,15 +2023,15 @@ class Game_Time_Manager:
                 tag_vars[tag] = var
                 ctk.CTkCheckBox(tags_frame, text=tag, variable=var).pack(anchor="w", pady=3)
 
-        ctk.CTkLabel(dialog, text="Start Time (DD/MM/YYYY HH:MM:SS)", font=("Helvetica", 12)).pack(pady=(5, 2))
+        ctk.CTkLabel(dialog, text="Start Time (DD/MM/YYYY HH:MM:SS)", font=(FONT, 12)).pack(pady=(5, 2))
         start_entry = ctk.CTkEntry(dialog, width=200)
         start_entry.pack()
 
-        ctk.CTkLabel(dialog, text="End Time (DD/MM/YYYY HH:MM:SS)", font=("Helvetica", 12)).pack(pady=(5, 2))
+        ctk.CTkLabel(dialog, text="End Time (DD/MM/YYYY HH:MM:SS)", font=(FONT, 12)).pack(pady=(5, 2))
         end_entry = ctk.CTkEntry(dialog, width=200)
         end_entry.pack()
 
-        ctk.CTkLabel(dialog, text="Total Time (Auto-calculates, editable)", font=("Helvetica", 12)).pack(pady=(5, 2))
+        ctk.CTkLabel(dialog, text="Total Time (Auto-calculates, editable)", font=(FONT, 12)).pack(pady=(5, 2))
         total_entry = ctk.CTkEntry(dialog, width=200)
         total_entry.pack(pady=(0, 5))
 
@@ -2010,22 +2078,21 @@ class Game_Time_Manager:
                     (game_val, tags_val, start_val, end_val, total_val, selected_item))
                 self.conn.commit()
                 self.load_history()
-                self.status_label.configure(text="Entry updated!", text_color="#28a745")
+                self.status_label.configure(text="Entry updated!", text_color=GREEN)
             else:
                 self.cursor.execute(
                     "INSERT INTO history (game_name, tags, start_time, end_time, total_time) VALUES (?, ?, ?, ?, ?)",
                     (game_val, tags_val, start_val, end_val, total_val))
                 self.conn.commit()
                 self.load_history()
-                self.status_label.configure(text="Manual entry added!", text_color="#28a745")
+                self.status_label.configure(text="Manual entry added!", text_color=GREEN)
 
             dialog.destroy()
 
         btn_frame = ctk.CTkFrame(dialog, fg_color="transparent")
         btn_frame.pack(pady=20)
         ctk.CTkButton(btn_frame, text="Save", command=save_entry, width=80).pack(side=tk.LEFT, padx=5)
-        ctk.CTkButton(btn_frame, text="Cancel", command=dialog.destroy, width=80, fg_color="#6c757d",
-                      hover_color="#5a6268").pack(side=tk.LEFT, padx=5)
+        ctk.CTkButton(btn_frame, text="Cancel", command=dialog.destroy, width=80, **BTN_GREY).pack(side=tk.LEFT, padx=5)
 
         self.center_dialog(dialog)
 
@@ -2033,7 +2100,7 @@ class Game_Time_Manager:
         selected_items = self.tree.selection()
 
         if not selected_items:
-            self.status_label.configure(text="Select an entry to delete first.", text_color="#dc3545")
+            self.status_label.configure(text="Select an entry to delete first.", text_color=RED)
             return
 
         selected_item = selected_items[0]
@@ -2045,19 +2112,20 @@ class Game_Time_Manager:
             self.conn.commit()
 
             self.tree.delete(selected_item)
-            self.status_label.configure(text="Entry deleted successfully.", text_color="#28a745")
+            self.status_label.configure(text="Entry deleted successfully.", text_color=GREEN)
         else:
-            self.status_label.configure(text="Deletion cancelled.", text_color="#3a7ebf")
+            self.status_label.configure(text="Deletion cancelled.", text_color=CYAN)
 
     def on_closing(self):
         if self.running or self.current_start_str != "--/--/---- --:--:--":
             dialog = ctk.CTkToplevel(self.root)
             dialog.title("Unsaved Time")
+            add_header(dialog, "Unsaved Time")
             dialog.resizable(False, False)
             dialog.transient(self.root)
             dialog.grab_set()
 
-            ctk.CTkLabel(dialog, text="You have an active timer or unsaved time.\nWhat would you like to do?", font=("Helvetica", 14)).pack(pady=20, padx=20)
+            ctk.CTkLabel(dialog, text="You have an active timer or unsaved time.\nWhat would you like to do?", font=(FONT, 14)).pack(pady=20, padx=20)
 
             def save_and_exit():
                 if self.running:
@@ -2072,11 +2140,11 @@ class Game_Time_Manager:
                 dialog.destroy()
 
             btn_frame = ctk.CTkFrame(dialog, fg_color="transparent")
-            btn_frame.pack(pady=(0, 20))
+            btn_frame.pack(padx=20, pady=(0, 20))
 
-            ctk.CTkButton(btn_frame, text="Save & Exit", command=save_and_exit, fg_color="#28a745", hover_color="#218838").pack(side=tk.LEFT, padx=5)
-            ctk.CTkButton(btn_frame, text="Discard & Exit", command=discard_and_exit, fg_color="#dc3545", hover_color="#c82333").pack(side=tk.LEFT, padx=5)
-            ctk.CTkButton(btn_frame, text="Cancel", command=cancel, fg_color="#6c757d", hover_color="#5a6268").pack(side=tk.LEFT, padx=5)
+            ctk.CTkButton(btn_frame, text="Save & Exit", command=save_and_exit, **BTN_GREEN).pack(side=tk.LEFT, padx=5)
+            ctk.CTkButton(btn_frame, text="Discard & Exit", command=discard_and_exit, **BTN_RED).pack(side=tk.LEFT, padx=5)
+            ctk.CTkButton(btn_frame, text="Cancel", command=cancel, **BTN_GREY).pack(side=tk.LEFT, padx=5)
 
             self.center_dialog(dialog)
         else:

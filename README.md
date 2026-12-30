@@ -17,7 +17,7 @@ Game Time Manager is a lightweight, local desktop application built in Python de
 * **Games & DLC:** Keep an ordered list of DLC names for each game.
 * **Timeline Report:** See when you started, finished and 100%'d a game and its DLCs. The report reads the tags `Base game - any%`, `Base game - 100%`, `DLC 1 - any%`, `DLC 1 - 100%` and so on, so create those tags in Settings first.
 * **Backups:** Back up the database daily, weekly, monthly or by hand, choose how many backups to keep, and restore one from Settings.
-* **Themes:** Switch between Dark, Light and System in Settings.
+* **Themes:** A neon gamer look with Dark, Light and System modes in Settings.
 * **Export Functionality:** Export your entire gaming history to a clean, readable text file (`Game_Time_Export.txt`) with a single click.
 * **Command Line Interface (CLI) Support:** Control your timer without opening the window! You can start and stop the tracker via terminal commands.
 * **Pizza Button:** A very important, dedicated button to send a Pizza Hawaii to Nicolaï.
