@@ -1,0 +1,540 @@
+"""The pages behind the side menu. Each page has refresh(), called whenever it is shown or data changes."""
+import os
+import sqlite3
+import time
+from datetime import datetime, timedelta
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit,
+                               QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
+
+import stats
+from database import BASE_DIR
+from widgets import (ComboBox, DonutChart, GamePicker, GamerDialog, GlowButton, Switch, Table, TagPicker, TimerPanel, ask_name,
+                     card, confirm, inform, label)
+
+ENTRY_HEADERS = ["Game", "Tags", "Start", "End", "Total"]
+ENTRY_WIDTHS = [0, 0, 170, 170, 120]
+
+
+def game_field(dialog, db, title, value=""):
+    field = dialog.add_field(title, value)
+    completer = QCompleter(db.games(), field)
+    completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+    completer.setFilterMode(Qt.MatchFlag.MatchContains)
+    field.setCompleter(completer)
+    return field
+
+
+class Page(QWidget):
+    def __init__(self, window, title):
+        super().__init__(objectName="page")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.window_, self.db, self.tracker = window, window.db, window.tracker
+        self.layout_ = QVBoxLayout(self)
+        self.layout_.setContentsMargins(28, 22, 28, 12)
+        self.layout_.setSpacing(16)
+        self.layout_.addWidget(label(title, "title"))
+
+    def refresh(self):
+        pass
+
+
+class DashboardPage(Page):
+    def __init__(self, window):
+        super().__init__(window, "Dashboard")
+        frame, box = card()
+        box.addWidget(TimerPanel(self.tracker))
+        self.game = label("", "game", wrap=True)
+        self.tags = label("", "pink", wrap=True)
+        self.times = label("", "mono")
+        for widget in (self.game, self.tags, self.times):
+            widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            box.addWidget(widget)
+        controls = QHBoxLayout()
+        controls.setSpacing(14)
+        self.start = GlowButton("START", self.on_start, "green", big=True)
+        self.stop = GlowButton("STOP", self.tracker.stop, "red", big=True)
+        self.save = GlowButton("SAVE", self.tracker.save, "cyan", big=True)
+        self.reset = GlowButton("RESET", self.on_reset, "muted", big=True)
+        for button in (self.start, self.stop, self.save, self.reset):
+            controls.addWidget(button)
+        box.addLayout(controls)
+        self.layout_.addWidget(frame)
+
+        tiles = QHBoxLayout()
+        tiles.setSpacing(16)
+        self.tiles = []
+        for title in ("Today", "Last 7 days", "All time"):
+            frame, box = card()
+            box.addWidget(label(title, "muted"))
+            value = label("", "value")
+            box.addWidget(value)
+            self.tiles.append(value)
+            tiles.addWidget(frame)
+        self.layout_.addLayout(tiles)
+
+        self.layout_.addWidget(label("Recent sessions", "heading"))
+        self.recent = Table(ENTRY_HEADERS, ENTRY_WIDTHS)
+        self.recent.setMinimumHeight(80)
+        self.layout_.addWidget(self.recent, 1)
+        self.tracker.changed.connect(self.show_session)
+        self.show_session()
+
+    def show_session(self):
+        t = self.tracker
+        self.game.setText((t.game or "Unnamed session") if t.active else "Ready to play")
+        self.tags.setText(t.tags)
+        self.tags.setVisible(bool(t.tags))
+        self.times.setText(f"Started: {t.started or '--/--/---- --:--:--'}    Ended: {t.ended or '--/--/---- --:--:--'}")
+        self.start.setText("RESUME" if t.active and not t.running else "START")
+        self.start.setEnabled(not t.running)
+        self.stop.setEnabled(t.running)
+        self.save.setEnabled(t.active)
+        self.reset.setEnabled(t.active)
+
+    def on_start(self):
+        if self.tracker.active:
+            self.tracker.resume()
+            return
+        dialog = GamerDialog(self.window_, "New session")
+        game = game_field(dialog, self.db, "Game name (optional)")
+        dialog.body.addWidget(label("Tags", "muted"))
+        tags = TagPicker(self.db.tags())
+        dialog.body.addWidget(tags)
+        dialog.add_button("Cancel", dialog.reject, "muted")
+        dialog.add_button("Start", dialog.accept, "green", default=True)
+        game.setFocus()
+        # Steam or a command can start a session while this dialog is open; that one wins
+        if dialog.exec() == QDialog.DialogCode.Accepted and not self.tracker.active:
+            self.tracker.start(game.text().strip(), tags.text())
+
+    def on_reset(self):
+        self.tracker.reset()
+        self.window_.notify("Timer reset.")
+
+    def refresh(self):
+        rows = self.db.history()
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        periods = (stats.filter_history(rows, midnight), stats.filter_history(rows, midnight - timedelta(days=6)), rows)
+        for tile, period in zip(self.tiles, periods):
+            tile.setText(stats.format_short(stats.total_seconds(period)))
+        self.recent.fill(rows[:10])
+
+
+class HistoryPage(Page):
+    def __init__(self, window):
+        super().__init__(window, "History")
+        self.table = Table(ENTRY_HEADERS, ENTRY_WIDTHS)
+        self.table.doubleClicked.connect(lambda _: self.edit())
+        self.layout_.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(GlowButton("Export", self.export))
+        row.addStretch()
+        row.addWidget(GlowButton("Add", self.entry_dialog, "green"))
+        row.addWidget(GlowButton("Edit", self.edit))
+        row.addWidget(GlowButton("Delete", self.delete, "red"))
+        self.layout_.addLayout(row)
+
+    def refresh(self):
+        self.table.fill(self.db.history())
+
+    def export(self):
+        path = os.path.join(BASE_DIR, "Game_Time_Export.txt")
+        try:
+            exported = self.db.export(path)
+        except OSError as error:
+            self.window_.notify(f"Export failed: {error}", "red")
+            return
+        self.window_.notify(*((f"Exported to {path}", "green") if exported else ("Nothing to export.", "red")))
+
+    def edit(self):
+        entry_id = self.table.selected_id()
+        if entry_id is None:
+            self.window_.notify("Select an entry to edit first.", "red")
+            return
+        self.entry_dialog(next(row for row in self.db.history() if row[0] == entry_id))
+
+    def entry_dialog(self, entry=None):
+        entry_id, game, tags, start, end, total = entry or (None, "", "", time.strftime(stats.STAMP), "", "")
+        dialog = GamerDialog(self.window_, "Edit entry" if entry else "Add entry", 520)
+        game_input = game_field(dialog, self.db, "Game name (optional)", game)
+        dialog.body.addWidget(label("Tags", "muted"))
+        current = stats.split_tags(tags)
+        known = self.db.tags()
+        # Tags that were renamed or deleted in Settings stay on the entry until they are switched off here
+        picker = TagPicker(known + [t for t in current if t not in known], current)
+        dialog.body.addWidget(picker)
+        start_input = dialog.add_field("Start time", start, "DD/MM/YYYY HH:MM:SS")
+        end_input = dialog.add_field("End time", end, "DD/MM/YYYY HH:MM:SS")
+        total_input = dialog.add_field("Total time (calculated, you can change it)", total, "HH:MM:SS")
+
+        def calculate():
+            first, last = stats.parse_stamp(start_input.text()), stats.parse_stamp(end_input.text())
+            if first and last and last >= first:
+                total_input.setText(stats.format_clock((last - first).total_seconds()))
+
+        def submit():
+            if not stats.parse_stamp(start_input.text().strip()):
+                dialog.show_error("Start time must look like 31/12/2026 20:15:00.")
+                return
+            if stats.parse_seconds(total_input.text()) is None:
+                dialog.show_error("Total time must look like 01:30:00.")
+                return
+            values = (game_input.text().strip(), picker.text(), start_input.text().strip(), end_input.text().strip(),
+                      total_input.text().strip())
+            self.db.update_entry(entry_id, *values) if entry else self.db.add_entry(*values)
+            dialog.accept()
+
+        start_input.textEdited.connect(calculate)
+        end_input.textEdited.connect(calculate)
+        dialog.add_button("Cancel", dialog.reject, "muted")
+        dialog.add_button("Save", submit, "green", default=True)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.window_.refresh()
+            self.window_.notify("Entry updated!" if entry else "Entry added!", "green")
+
+    def delete(self):
+        entry_id = self.table.selected_id()
+        if entry_id is None:
+            self.window_.notify("Select an entry to delete first.", "red")
+        elif confirm(self.window_, "Delete entry", "Are you sure you want to delete this entry?"):
+            self.db.delete_entry(entry_id)
+            self.window_.refresh()
+            self.window_.notify("Entry deleted.", "green")
+
+
+class StatsPage(Page):
+    def __init__(self, window):
+        super().__init__(window, "Statistics")
+        frame, row = card(QHBoxLayout)
+        self.start = QLineEdit(placeholderText="DD/MM/YYYY")
+        self.end = QLineEdit(placeholderText="DD/MM/YYYY")
+        self.game, self.tag = ComboBox(), ComboBox()
+        for title, field in (("From", self.start), ("To", self.end), ("Game", self.game), ("Tag", self.tag)):
+            row.addWidget(label(title, "muted"))
+            row.addWidget(field, 1)
+        for field in (self.start, self.end):
+            field.returnPressed.connect(self.show_stats)
+        row.addWidget(GlowButton("Apply", self.show_stats, "green"))
+        self.layout_.addWidget(frame)
+
+        self.total = label("", "value")
+        self.layout_.addWidget(self.total)
+        charts = QHBoxLayout()
+        charts.setSpacing(16)
+        self.by_game, self.by_tag = DonutChart(), DonutChart()
+        for title, chart in (("Time per game", self.by_game), ("Time per tag", self.by_tag)):
+            frame, box = card()
+            box.addWidget(label(title, "heading"))
+            box.addWidget(chart, 1)
+            charts.addWidget(frame)
+        self.layout_.addLayout(charts, 3)
+        self.layout_.addWidget(label("Matching sessions (latest 20)", "heading"))
+        self.table = Table(ENTRY_HEADERS, ENTRY_WIDTHS)
+        self.table.setMinimumHeight(80)
+        self.layout_.addWidget(self.table, 2)
+
+    def refresh(self):
+        for box, values in ((self.game, self.db.games()), (self.tag, self.db.tags())):
+            keep = box.currentText()
+            box.clear()
+            box.addItems(["All", *values])
+            box.setCurrentIndex(max(0, box.findText(keep)))
+        self.show_stats()
+
+    def show_stats(self):
+        try:
+            start, end = (datetime.strptime(field.text().strip(), "%d/%m/%Y") if field.text().strip() else None
+                          for field in (self.start, self.end))
+        except ValueError:
+            self.window_.notify("Invalid date. Use DD/MM/YYYY.", "red")
+            return
+        if end:
+            end = end.replace(hour=23, minute=59, second=59)
+        # Index 0 is "All", so a game or tag that is really called All still works
+        game = self.game.currentText() if self.game.currentIndex() > 0 else None
+        tag = self.tag.currentText() if self.tag.currentIndex() > 0 else None
+        rows = stats.filter_history(self.db.history(), start, end, game, tag)
+        by_game, by_tag = stats.totals_by_game_and_tag(rows, tag)
+        self.total.setText(f"Total time: {stats.format_clock(stats.total_seconds(rows))}")
+        self.by_game.set_data(by_game)
+        self.by_tag.set_data(by_tag)
+        self.table.fill(rows[:20])
+
+
+class GamesPage(Page):
+    def __init__(self, window):
+        super().__init__(window, "Games & DLC")
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.picker = GamePicker()
+        self.picker.picked.connect(self.show_dlcs)
+        row.addWidget(self.picker)
+        frame, box = card()
+        self.title = label("", "heading")
+        self.list = QListWidget()
+        box.addWidget(self.title)
+        box.addWidget(self.list, 1)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        buttons.addWidget(GlowButton("▲ Up", lambda: self.move(-1), "muted"))
+        buttons.addWidget(GlowButton("▼ Down", lambda: self.move(1), "muted"))
+        buttons.addStretch()
+        buttons.addWidget(GlowButton("Add", self.add, "green"))
+        buttons.addWidget(GlowButton("Edit", self.edit))
+        buttons.addWidget(GlowButton("Delete", self.delete, "red"))
+        box.addLayout(buttons)
+        row.addWidget(frame, 1)
+        self.layout_.addLayout(row, 1)
+
+    def refresh(self):
+        self.picker.set_games(self.db.games())
+
+    def show_dlcs(self, game):
+        self.title.setText(f"DLCs for {game}" if game else "No games in your history yet")
+        self.list.clear()
+        self.list.addItems(self.db.dlcs(game))
+
+    def selected(self):
+        item = self.list.currentItem()
+        if not item:
+            self.window_.notify("Select a DLC first.", "red")
+        return item and item.text()
+
+    def move(self, step):
+        row = self.list.currentRow()
+        if row < 0 or not 0 <= row + step < self.list.count():
+            return
+        game = self.picker.current()
+        self.db.swap_dlcs(game, self.list.item(row).text(), self.list.item(row + step).text())
+        self.show_dlcs(game)
+        self.list.setCurrentRow(row + step)
+
+    def _save(self, action, *args):
+        try:
+            action(self.picker.current(), *args)
+        except sqlite3.IntegrityError:
+            return "This DLC already exists for this game."
+
+    def add(self):
+        game = self.picker.current()
+        if not game:
+            self.window_.notify("Track a game first, then add its DLCs.", "red")
+        elif ask_name(self.window_, "Add DLC", f"DLC name for {game}", lambda name: self._save(self.db.add_dlc, name)):
+            self.show_dlcs(game)
+
+    def edit(self):
+        old = self.selected()
+        if old and ask_name(self.window_, "Edit DLC", "DLC name",
+                            lambda name: self._save(self.db.rename_dlc, old, name), old):
+            self.show_dlcs(self.picker.current())
+
+    def delete(self):
+        name, game = self.selected(), self.picker.current()
+        if name and confirm(self.window_, "Delete DLC", f"Delete '{name}' from '{game}'?"):
+            self.db.delete_dlc(game, name)
+            self.show_dlcs(game)
+
+
+class ReportPage(Page):
+    def __init__(self, window):
+        super().__init__(window, "Timeline report")
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.picker = GamePicker()
+        self.picker.picked.connect(self.show_report)
+        self.text = QPlainTextEdit(readOnly=True)
+        row.addWidget(self.picker)
+        row.addWidget(self.text, 1)
+        self.layout_.addLayout(row, 1)
+
+    def refresh(self):
+        self.picker.set_games(self.db.games())
+
+    def show_report(self, game):
+        self.text.setPlainText(stats.build_report(game, self.db.history(), self.db.dlcs(game)) if game
+                               else "No games in your history yet.")
+
+
+class SettingsPage(Page):
+    MODES = {"prompt": "Ask with the Pre-Game Tracker", "auto": "Start the timer automatically"}
+
+    def __init__(self, window):
+        super().__init__(window, "Settings")
+        area = QScrollArea(widgetResizable=True)
+        inner = QWidget(objectName="scrolled")
+        grid = QGridLayout(inner)
+        grid.setContentsMargins(0, 0, 8, 0)
+        grid.setSpacing(16)
+        grid.addWidget(self._tags_card(), 0, 0)
+        grid.addWidget(self._backup_card(), 0, 1)
+        grid.addWidget(self._steam_card(), 1, 0)
+        grid.addWidget(self._appearance_card(), 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        area.setWidget(inner)
+        self.layout_.addWidget(area, 1)
+
+    def refresh(self):
+        self.tag_list.clear()
+        self.tag_list.addItems(self.db.tags())
+        self.interval.setCurrentText(self.db.setting("backup_interval", "none"))
+        self.keep.setText(self.db.setting("max_backups", "5"))
+        self.path.setText(self.db.setting("backup_path", ""))
+        self.last_backup.setText(f"Last successful backup: {self.db.setting('last_backup', 'Never')}")
+        for switch, on in ((self.detect, self.db.setting("steam_detection") == "1"),
+                           (self.auto_stop, self.db.setting("steam_auto_stop", "1") != "0")):
+            switch.blockSignals(True)
+            switch.setChecked(on)
+            switch.blockSignals(False)
+        self.mode.setCurrentText(self.MODES[self.window_.steam_mode()])
+        self.theme.setCurrentText(self.db.setting("theme", "Dark"))
+        self.show_steam_status()
+
+    # --- Tags ---
+    def _tags_card(self):
+        frame, box = card()
+        box.addWidget(label("Tags", "heading"))
+        self.tag_list = QListWidget()
+        self.tag_list.setMinimumHeight(180)
+        box.addWidget(self.tag_list, 1)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(GlowButton("Add", self.add_tag, "green"))
+        row.addWidget(GlowButton("Edit", self.edit_tag))
+        row.addWidget(GlowButton("Delete", self.delete_tag, "red"))
+        box.addLayout(row)
+        return frame
+
+    def _save_tag(self, action, *args):
+        if "," in args[-1]:  # an entry stores its tags separated by commas
+            return "A tag cannot contain a comma."
+        try:
+            action(*args)
+        except sqlite3.IntegrityError:
+            return "This tag already exists."
+
+    def _selected_tag(self):
+        item = self.tag_list.currentItem()
+        if not item:
+            self.window_.notify("Select a tag first.", "red")
+        return item and item.text()
+
+    def add_tag(self):
+        if ask_name(self.window_, "Add tag", "Tag name", lambda name: self._save_tag(self.db.add_tag, name)):
+            self.refresh()
+
+    def edit_tag(self):
+        old = self._selected_tag()
+        if old and ask_name(self.window_, "Edit tag", "Tag name",
+                            lambda name: self._save_tag(self.db.rename_tag, old, name), old):
+            self.refresh()
+
+    def delete_tag(self):
+        tag = self._selected_tag()
+        if tag and confirm(self.window_, "Delete tag", f"Delete tag '{tag}'?"):
+            self.db.delete_tag(tag)
+            self.refresh()
+
+    # --- Backup ---
+    def _backup_card(self):
+        frame, box = card()
+        box.addWidget(label("Backup", "heading"))
+        self.interval = ComboBox()
+        self.interval.addItems(["none", "daily", "weekly", "monthly"])
+        self.keep, self.path = QLineEdit(), QLineEdit(placeholderText="No location set")
+        path_row = QHBoxLayout()
+        path_row.addWidget(self.path, 1)
+        path_row.addWidget(GlowButton("Browse", self.browse))
+        box.addWidget(label("Interval", "muted"))
+        box.addWidget(self.interval)
+        box.addWidget(label("Backups to keep", "muted"))
+        box.addWidget(self.keep)
+        box.addWidget(label("Location", "muted"))
+        box.addLayout(path_row)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(GlowButton("Save", self.save_backup, "green"))
+        row.addWidget(GlowButton("Back up now", self.window_.backup))
+        row.addWidget(GlowButton("Restore", self.restore, "pink"))
+        box.addLayout(row)
+        self.last_backup = label("", "muted")
+        box.addWidget(self.last_backup)
+        box.addStretch()
+        return frame
+
+    def browse(self):
+        folder = QFileDialog.getExistingDirectory(self.window_, "Backup location", self.path.text())
+        if folder:
+            self.path.setText(folder)
+
+    def save_backup(self):
+        keep, path = self.keep.text().strip(), self.path.text().strip()
+        if not keep.isdecimal():
+            self.window_.notify("Backups to keep must be a number.", "red")
+        elif self.interval.currentText() != "none" and not path:
+            self.window_.notify("Choose a backup location, or set the interval to none.", "red")
+        else:
+            self.db.set_setting("backup_interval", self.interval.currentText())
+            self.db.set_setting("backup_path", path)
+            self.db.set_setting("max_backups", keep)
+            self.window_.notify("Backup settings saved!", "green")
+
+    def restore(self):
+        if not confirm(self.window_, "Restore backup", "Restoring a backup overwrites your current history and "
+                                                       "settings.\n\nAre you sure you want to continue?", "Restore"):
+            return
+        path, _ = QFileDialog.getOpenFileName(self.window_, "Select backup", self.path.text(), "Database files (*.db)")
+        if not path:
+            return
+        try:
+            self.db.restore(path)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            inform(self.window_, "Restore failed", str(error))
+        else:
+            self.window_.notify("Backup restored!", "green")
+        self.window_.apply_theme()
+        self.window_.refresh()
+
+    # --- Steam ---
+    def _steam_card(self):
+        frame, box = card()
+        box.addWidget(label("Steam", "heading"))
+        box.addWidget(label("Detects the game you launch on Steam and tracks it.", "muted", wrap=True))
+        self.detect = Switch("Enable Steam detection", False,
+                             lambda on: self.db.set_setting("steam_detection", "1" if on else "0"))
+        self.auto_stop = Switch("Stop and save when the game exits", True,
+                                lambda on: self.db.set_setting("steam_auto_stop", "1" if on else "0"))
+        self.mode = ComboBox()
+        self.mode.addItems(self.MODES.values())
+        self.mode.activated.connect(lambda i: self.db.set_setting("steam_mode", list(self.MODES)[i]))
+        box.addWidget(self.detect)
+        box.addWidget(self.auto_stop)
+        box.addWidget(label("When a Steam game starts", "muted"))
+        box.addWidget(self.mode)
+        self.steam_status = label("", "pink", wrap=True)
+        box.addWidget(self.steam_status)
+        box.addWidget(GlowButton("Check now", self.show_steam_status))
+        self.window_.steam.name_found.connect(lambda *_: self.show_steam_status())
+        box.addStretch()
+        return frame
+
+    def show_steam_status(self):
+        self.steam_status.setText(self.window_.steam.describe())
+
+    # --- Appearance ---
+    def _appearance_card(self):
+        frame, box = card()
+        box.addWidget(label("Appearance", "heading"))
+        self.theme = ComboBox()
+        self.theme.addItems(["Dark", "Light", "System"])
+        self.theme.activated.connect(self.change_theme)
+        box.addWidget(self.theme)
+        box.addStretch()
+        return frame
+
+    def change_theme(self):
+        self.db.set_setting("theme", self.theme.currentText())
+        self.window_.apply_theme()

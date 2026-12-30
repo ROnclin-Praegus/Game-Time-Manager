@@ -1,0 +1,166 @@
+"""SQLite storage: sessions, tags, DLCs, settings, Steam name cache and backups."""
+import os
+import shutil
+import sqlite3
+import sys
+import time
+from datetime import datetime
+
+BASE_DIR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+DB_NAME = "Game Time.db"
+BACKUP_STAMP = "%Y-%m-%d %H:%M:%S"
+BACKUP_DAYS = {"daily": 1, "weekly": 7, "monthly": 30}
+
+
+class Database:
+    def __init__(self, path=None):
+        self.path = path or os.path.join(BASE_DIR, DB_NAME)
+        self.open()
+
+    def open(self):
+        self.conn = sqlite3.connect(self.path)
+        with self.conn as c:
+            c.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, game_name TEXT, "
+                      "tags TEXT, start_time TEXT, end_time TEXT, total_time TEXT)")
+            c.execute("CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY AUTOINCREMENT, tag_name TEXT UNIQUE)")
+            c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+            c.execute("CREATE TABLE IF NOT EXISTS dlcs (id INTEGER PRIMARY KEY AUTOINCREMENT, game_name TEXT, "
+                      "dlc_name TEXT, UNIQUE(game_name, dlc_name))")
+            c.execute("CREATE TABLE IF NOT EXISTS steam_cache (appid INTEGER PRIMARY KEY, game_name TEXT)")
+            # Databases from the first releases miss these columns
+            columns = [row[1] for row in c.execute("PRAGMA table_info(history)")]
+            for column in ("game_name", "tags"):
+                if column not in columns:
+                    c.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
+
+    def close(self):
+        self.conn.close()
+
+    def _rows(self, sql, *args):
+        return self.conn.execute(sql, args).fetchall()
+
+    def _write(self, sql, *args):
+        with self.conn:
+            self.conn.execute(sql, args)
+
+    # --- Sessions ---
+    def history(self, limit=-1):
+        """Newest first: (id, game, tags, start, end, total)."""
+        return self._rows("SELECT id, COALESCE(game_name, ''), COALESCE(tags, ''), COALESCE(start_time, ''), "
+                          "COALESCE(end_time, ''), COALESCE(total_time, '') FROM history ORDER BY id DESC LIMIT ?", limit)
+
+    def add_entry(self, game, tags, start, end, total):
+        self._write("INSERT INTO history (game_name, tags, start_time, end_time, total_time) VALUES (?, ?, ?, ?, ?)",
+                    game, tags, start, end, total)
+
+    def update_entry(self, entry_id, game, tags, start, end, total):
+        self._write("UPDATE history SET game_name=?, tags=?, start_time=?, end_time=?, total_time=? WHERE id=?",
+                    game, tags, start, end, total, entry_id)
+
+    def delete_entry(self, entry_id):
+        self._write("DELETE FROM history WHERE id=?", entry_id)
+
+    def games(self):
+        return [r[0] for r in self._rows("SELECT DISTINCT game_name FROM history WHERE game_name IS NOT NULL "
+                                         "AND game_name != '' ORDER BY game_name")]
+
+    def export(self, path):
+        rows = self.history()
+        if not rows:
+            return False
+        with open(path, "w", encoding="utf-8") as file:
+            file.write("--- GAME TIME HISTORY LOG ---\n\n")
+            for _, game, tags, start, end, total in rows:
+                file.write(f"Game: {game or 'Unknown Game'} | Tags: {tags or 'None'} | Started: {start} | "
+                           f"Ended: {end} | Total Time: {total}\n")
+        return True
+
+    # --- Tags; add and rename raise sqlite3.IntegrityError on a duplicate ---
+    def tags(self):
+        return [r[0] for r in self._rows("SELECT tag_name FROM tags ORDER BY tag_name")]
+
+    def add_tag(self, name):
+        self._write("INSERT INTO tags (tag_name) VALUES (?)", name)
+
+    def rename_tag(self, old, new):
+        self._write("UPDATE tags SET tag_name = ? WHERE tag_name = ?", new, old)
+
+    def delete_tag(self, name):
+        self._write("DELETE FROM tags WHERE tag_name = ?", name)
+
+    # --- DLCs; the id gives the order ---
+    def dlcs(self, game):
+        return [r[0] for r in self._rows("SELECT dlc_name FROM dlcs WHERE game_name = ? ORDER BY id", game)]
+
+    def add_dlc(self, game, name):
+        self._write("INSERT INTO dlcs (game_name, dlc_name) VALUES (?, ?)", game, name)
+
+    def rename_dlc(self, game, old, new):
+        self._write("UPDATE dlcs SET dlc_name = ? WHERE game_name = ? AND dlc_name = ?", new, game, old)
+
+    def delete_dlc(self, game, name):
+        self._write("DELETE FROM dlcs WHERE game_name = ? AND dlc_name = ?", game, name)
+
+    def swap_dlcs(self, game, first, second):
+        rename = "UPDATE dlcs SET dlc_name = ? WHERE game_name = ? AND dlc_name = ?"
+        temp = f"TEMP_SWAP_{time.time()}"  # names are unique per game, so the swap needs a third name
+        with self.conn as c:
+            c.execute(rename, (temp, game, first))
+            c.execute(rename, (first, game, second))
+            c.execute(rename, (second, game, temp))
+
+    # --- Settings ---
+    def setting(self, key, default=None):
+        rows = self._rows("SELECT value FROM settings WHERE key = ?", key)
+        return rows[0][0] if rows else default
+
+    def set_setting(self, key, value):
+        self._write("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, value)
+
+    # --- Steam name cache ---
+    def steam_name(self, appid):
+        rows = self._rows("SELECT game_name FROM steam_cache WHERE appid = ?", appid)
+        return rows[0][0] if rows else None
+
+    def save_steam_name(self, appid, name):
+        self._write("INSERT OR REPLACE INTO steam_cache (appid, game_name) VALUES (?, ?)", appid, name)
+
+    # --- Backups ---
+    def backup_due(self):
+        days = BACKUP_DAYS.get(self.setting("backup_interval"))
+        if days is None:
+            return False
+        last = self.setting("last_backup")
+        return not last or (datetime.now() - datetime.strptime(last, BACKUP_STAMP)).days >= days
+
+    def backup(self):
+        """Copy the database to the backup folder and drop the oldest copies. Raises OSError."""
+        folder = self.setting("backup_path")
+        if not folder or not os.path.exists(folder):
+            raise FileNotFoundError("Backup folder not found.")
+        shutil.copy2(self.path, os.path.join(folder, f"GameTime_Backup_{datetime.now():%Y%m%d_%H%M%S}.db"))
+
+        keep = self.setting("max_backups", "5")
+        keep = int(keep) if keep.isdigit() else 5
+        backups = sorted(f for f in os.listdir(folder) if f.startswith("GameTime_Backup_") and f.endswith(".db"))
+        for name in backups[:-keep]:
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
+        self.set_setting("last_backup", datetime.now().strftime(BACKUP_STAMP))
+
+    def restore(self, backup_file):
+        """Replace the database with a backup. A file that is not one is refused before anything is overwritten."""
+        check = sqlite3.connect(backup_file)
+        try:
+            check.execute("SELECT start_time, end_time, total_time FROM history LIMIT 1")
+        except sqlite3.DatabaseError:
+            raise ValueError("This file is not a Game Time Manager backup.") from None
+        finally:
+            check.close()
+        self.close()
+        try:
+            shutil.copy2(backup_file, self.path)
+        finally:
+            self.open()
