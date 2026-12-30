@@ -11,6 +11,13 @@ import sys
 import socket
 import json
 import shutil
+import threading
+import urllib.request
+import re
+try:
+    import winreg
+except ImportError:
+    winreg = None
 
 if getattr(sys, 'frozen', False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -19,7 +26,7 @@ else:
 
 # Port used for the command line to talk to the GUI
 IPC_PORT = 54321
-VERSION = "v1.2.1"
+VERSION = "v1.3.0"
 
 # Set modern theme globally
 ctk.set_appearance_mode("Dark")
@@ -40,9 +47,22 @@ class Game_Time_Manager:
         self.current_end_str = "--/--/---- --:--:--"
         self.game_name_str = ""
         self.current_tags_str = ""
+        self.steam_active_session_appid = None
+
+        # --- Steam Auto-Detection State ---
+        self.steam_detection_enabled = False
+        self.steam_auto_track_mode = "prompt"
+        self.steam_auto_stop = True
+        self.last_detected_appid = 0
+        self.steam_active_session_appid = None
+        self.steam_dialog_active = False
+        self.steam_tracker_dialog = None
+        self.steam_name_cache = {}
 
         # --- Database Setup ---
         self.setup_database()
+        self.load_steam_settings()
+        self.load_steam_cache()
 
         # --- Layout Frames ---
         self.main_container = ctk.CTkFrame(root, fg_color="transparent")
@@ -187,6 +207,9 @@ class Game_Time_Manager:
         # --- Check Backup Settings ---
         self.root.after(1000, self.check_backup_settings)
 
+        # --- Start Steam Status Monitor ---
+        self.root.after(2000, self.check_steam_status)
+
         if initial_cmd:
             self.root.after(100, lambda: self.process_command(initial_cmd))
 
@@ -266,6 +289,14 @@ class Game_Time_Manager:
                                 game_name TEXT,
                                 dlc_name TEXT,
                                 UNIQUE(game_name, dlc_name)
+                            )
+                            ''')
+
+        self.cursor.execute('''
+                            CREATE TABLE IF NOT EXISTS steam_cache
+                            (
+                                appid INTEGER PRIMARY KEY,
+                                game_name TEXT
                             )
                             ''')
 
@@ -431,6 +462,217 @@ class Game_Time_Manager:
             "SELECT DISTINCT game_name FROM history WHERE game_name IS NOT NULL AND game_name != '' ORDER BY game_name")
         return [row[0] for row in self.cursor.fetchall()]
 
+    # --- Steam Integration Functions ---
+    def load_steam_settings(self):
+        try:
+            self.cursor.execute("SELECT value FROM settings WHERE key = 'steam_detection'")
+            row = self.cursor.fetchone()
+            self.steam_detection_enabled = (row[0] == "1") if row else False
+
+            self.cursor.execute("SELECT value FROM settings WHERE key = 'steam_mode'")
+            row = self.cursor.fetchone()
+            self.steam_auto_track_mode = row[0] if row else "prompt"
+
+            self.cursor.execute("SELECT value FROM settings WHERE key = 'steam_auto_stop'")
+            row = self.cursor.fetchone()
+            self.steam_auto_stop = (row[0] != "0") if row else True
+        except Exception:
+            pass
+
+    def load_steam_cache(self):
+        try:
+            self.cursor.execute("SELECT appid, game_name FROM steam_cache")
+            for row in self.cursor.fetchall():
+                self.steam_name_cache[row[0]] = row[1]
+        except Exception:
+            pass
+
+    def save_steam_name_to_cache(self, appid, name):
+        self.steam_name_cache[appid] = name
+        try:
+            self.cursor.execute("INSERT OR REPLACE INTO steam_cache (appid, game_name) VALUES (?, ?)", (appid, name))
+            self.conn.commit()
+        except Exception:
+            pass
+
+    def get_running_steam_appid(self):
+        if winreg is None:
+            return 0
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                appid, _ = winreg.QueryValueEx(key, "RunningAppID")
+                return int(appid) if appid else 0
+        except (FileNotFoundError, OSError, ValueError):
+            return 0
+
+    def get_steam_install_path(self):
+        if winreg is not None:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                    val, _ = winreg.QueryValueEx(key, "SteamPath")
+                    if val and os.path.exists(val):
+                        return val
+            except (FileNotFoundError, OSError):
+                pass
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam") as key:
+                    val, _ = winreg.QueryValueEx(key, "InstallPath")
+                    if val and os.path.exists(val):
+                        return val
+            except (FileNotFoundError, OSError):
+                pass
+        default_path = r"C:\Program Files (x86)\Steam"
+        if os.path.exists(default_path):
+            return default_path
+        return None
+
+    def get_steam_library_folders(self):
+        steam_path = self.get_steam_install_path()
+        if not steam_path:
+            return []
+        folders = [steam_path]
+        vdf_path = os.path.join(steam_path, "steamapps", "libraryfolders.vdf")
+        if os.path.exists(vdf_path):
+            try:
+                with open(vdf_path, "r", encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+                matches = re.findall(r'"path"\s+"([^"]+)"', content)
+                for m in matches:
+                    clean_path = m.replace(r"\\", os.sep).replace("/", os.sep)
+                    if os.path.exists(clean_path) and clean_path not in folders:
+                        folders.append(clean_path)
+            except Exception:
+                pass
+        return folders
+
+    def find_local_steam_game_name(self, appid):
+        folders = self.get_steam_library_folders()
+        for folder in folders:
+            acf_path = os.path.join(folder, "steamapps", f"appmanifest_{appid}.acf")
+            if os.path.exists(acf_path):
+                try:
+                    with open(acf_path, "r", encoding="utf-8", errors="ignore") as f:
+                        content = f.read()
+                    m = re.search(r'"name"\s+"([^"]+)"', content)
+                    if m:
+                        return m.group(1).strip()
+                except Exception:
+                    pass
+        return None
+
+    def fetch_steam_store_name(self, appid):
+        url = f"https://store.steampowered.com/api/appdetails?appids={appid}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "GameTimeManager/1.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if str(appid) in data and data[str(appid)].get("success"):
+                    name = data[str(appid)]["data"].get("name")
+                    if name:
+                        return name.strip()
+        except Exception:
+            pass
+        return None
+
+    def resolve_steam_game_name(self, appid):
+        if appid in self.steam_name_cache:
+            return self.steam_name_cache[appid]
+
+        local_name = self.find_local_steam_game_name(appid)
+        if local_name:
+            self.save_steam_name_to_cache(appid, local_name)
+            return local_name
+
+        return None
+
+    def resolve_steam_game_name_async(self, appid):
+        def worker():
+            name = self.fetch_steam_store_name(appid)
+            if not name:
+                name = f"Steam Game ({appid})"
+            try:
+                self.root.after(0, lambda: self._on_steam_name_resolved(appid, name))
+            except Exception:
+                pass
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+
+    def _on_steam_name_resolved(self, appid, name):
+        self.save_steam_name_to_cache(appid, name)
+        if self.last_detected_appid == appid:
+            self.handle_steam_game_detected(appid, name)
+
+    def handle_steam_game_detected(self, appid, game_name):
+        if self.running or self.steam_dialog_active:
+            return
+
+        if self.steam_auto_track_mode == "auto":
+            self.steam_active_session_appid = appid
+            self.start(cli_game_name=game_name)
+            self.status_label.configure(text=f"Steam: Auto-started tracking '{game_name}'", text_color="#3a7ebf")
+        else:
+            self.steam_active_session_appid = appid
+            self.open_pre_game_tracker(game_name, steam_appid=appid)
+
+    def check_steam_status(self):
+        try:
+            if not self.root.winfo_exists():
+                return
+        except Exception:
+            return
+
+        try:
+            if not self.steam_detection_enabled:
+                return  # the finally block schedules the next check
+
+            current_appid = self.get_running_steam_appid()
+
+            # Game launched or switched
+            if current_appid > 0 and current_appid != self.last_detected_appid:
+                # If switching from an existing tracked game, auto-save previous if enabled
+                if self.last_detected_appid > 0 and self.running and self.steam_auto_stop:
+                    if self.steam_active_session_appid == self.last_detected_appid or self.steam_active_session_appid is not None:
+                        self.save_to_table()
+                        self.status_label.configure(text="Steam: Previous session saved on game switch.", text_color="#28a745")
+
+                self.last_detected_appid = current_appid
+
+                if not self.running and not self.steam_dialog_active:
+                    name = self.resolve_steam_game_name(current_appid)
+                    if name:
+                        self.handle_steam_game_detected(current_appid, name)
+                    else:
+                        self.resolve_steam_game_name_async(current_appid)
+
+            # Game closed
+            elif current_appid == 0 and self.last_detected_appid > 0:
+                closed_appid = self.last_detected_appid
+                self.last_detected_appid = 0
+
+                # Close pre-game tracker if it was opened for this game and user never answered
+                if self.steam_dialog_active:
+                    if hasattr(self, 'steam_tracker_dialog') and self.steam_tracker_dialog and self.steam_tracker_dialog.winfo_exists():
+                        self.steam_tracker_dialog.destroy()
+                    self.steam_dialog_active = False
+                    self.steam_active_session_appid = None
+
+                # Auto-stop and save running session
+                if self.steam_auto_stop and self.running:
+                    if self.steam_active_session_appid == closed_appid or self.steam_active_session_appid is not None:
+                        self.save_to_table()
+                        self.status_label.configure(text="Steam: Game closed, session saved!", text_color="#28a745")
+                        self.steam_active_session_appid = None
+
+        except Exception:
+            pass
+        finally:
+            try:
+                if self.root.winfo_exists():
+                    self.root.after(2000, self.check_steam_status)
+            except Exception:
+                pass
+
     # --- Command Line Server Functions ---
     def setup_server(self):
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -563,7 +805,10 @@ class Game_Time_Manager:
 
         return result
 
-    def open_pre_game_tracker(self, game_name):
+    def open_pre_game_tracker(self, game_name, steam_appid=None):
+        if self.steam_dialog_active:
+            return
+
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Pre-Game Tracker")
         dialog.resizable(False, False)
@@ -571,6 +816,10 @@ class Game_Time_Manager:
 
         # Attempt to bring to front
         dialog.attributes("-topmost", True)
+
+        if steam_appid is not None:
+            self.steam_dialog_active = True
+            self.steam_tracker_dialog = dialog
 
         window_width = 550
 
@@ -617,14 +866,23 @@ class Game_Time_Manager:
             if self.root.state() == "withdrawn":
                 self.root.deiconify()
 
+            if steam_appid is not None:
+                self.steam_active_session_appid = steam_appid
+                self.steam_dialog_active = False
+
             self.start(cli_game_name=game_name if game_name else "Unknown Game", cli_tags=tags_str)
             dialog.destroy()
 
         def cancel_tracking():
+            if steam_appid is not None:
+                self.steam_active_session_appid = None
+                self.steam_dialog_active = False
             if self.root.state() == "withdrawn":
                 self.root.destroy()
             else:
                 dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", cancel_tracking)
 
         btn_frame = ctk.CTkFrame(container, fg_color="transparent")
         btn_frame.pack(fill="x", pady=(20, 10))
@@ -718,6 +976,7 @@ class Game_Time_Manager:
             self.current_end_str = "--/--/---- --:--:--"
             self.game_name_str = ""
             self.current_tags_str = ""
+            self.steam_active_session_appid = None
             self.game_name_label.configure(text="")
             self.tags_label.configure(text="")
             self.time_label.configure(text="00:00:00.00")
@@ -754,6 +1013,7 @@ class Game_Time_Manager:
         self.current_end_str = "--/--/---- --:--:--"
         self.game_name_str = ""
         self.current_tags_str = ""
+        self.steam_active_session_appid = None
         self.game_name_label.configure(text="")
         self.tags_label.configure(text="")
         self.time_label.configure(text="00:00:00.00")
@@ -1341,7 +1601,7 @@ class Game_Time_Manager:
     def open_settings_dialog(self, target_tab=None):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Settings")
-        dialog.geometry("450x580")
+        dialog.geometry("480x600")
         dialog.resizable(False, False)
         dialog.transient(self.root)
 
@@ -1355,6 +1615,7 @@ class Game_Time_Manager:
 
         tab_tags = tabview.add("Tags")
         tab_backup = tabview.add("Backup")
+        tab_steam = tabview.add("Steam")
         tab_appearance = tabview.add("Appearance")
 
         if target_tab:
@@ -1515,6 +1776,102 @@ class Game_Time_Manager:
         ctk.CTkLabel(tab_backup, text="Manual Restore", font=("Helvetica", 12, "bold")).pack(pady=(10, 5))
         ctk.CTkButton(tab_backup, text="Import Backup", command=self.import_backup,
                       fg_color="#3a7ebf").pack(pady=5)
+
+        # --- STEAM TAB ---
+        ctk.CTkLabel(tab_steam, text="Steam Integration", font=("Helvetica", 14, "bold")).pack(pady=(10, 5))
+        ctk.CTkLabel(tab_steam, text="Automatically detect when you launch a game on Steam\nand fetch the game name without CMD/PowerShell.",
+                     font=("Helvetica", 11, "italic"), text_color="gray", justify="center").pack(pady=(0, 15))
+
+        # Main Switch
+        steam_toggle_var = ctk.StringVar(value="on" if self.steam_detection_enabled else "off")
+
+        def on_toggle_switch():
+            is_enabled = (steam_toggle_var.get() == "on")
+            self.steam_detection_enabled = is_enabled
+            self.cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('steam_detection', ?)",
+                                ("1" if is_enabled else "0",))
+            self.conn.commit()
+
+        steam_switch = ctk.CTkSwitch(tab_steam, text="Enable Steam Auto-Detection",
+                                     variable=steam_toggle_var, onvalue="on", offvalue="off",
+                                     command=on_toggle_switch, font=("Helvetica", 12, "bold"))
+        steam_switch.pack(pady=10, padx=20, anchor="w")
+
+        # Options Container Frame
+        steam_options_frame = ctk.CTkFrame(tab_steam, fg_color="transparent")
+        steam_options_frame.pack(fill="x", padx=20, pady=5)
+
+        ctk.CTkLabel(steam_options_frame, text="When a Steam game starts:", font=("Helvetica", 12, "bold")).pack(anchor="w", pady=(5, 2))
+
+        launch_mode_var = ctk.StringVar(value="Prompt with Pre-Game Tracker" if self.steam_auto_track_mode == "prompt" else "Start timer automatically")
+        launch_menu = ctk.CTkOptionMenu(steam_options_frame,
+                                        values=["Prompt with Pre-Game Tracker", "Start timer automatically"],
+                                        variable=launch_mode_var)
+        launch_menu.pack(fill="x", pady=(2, 10))
+
+        auto_stop_var = ctk.StringVar(value="on" if self.steam_auto_stop else "off")
+        auto_stop_check = ctk.CTkCheckBox(steam_options_frame, text="Auto-stop and save timer when game exits",
+                                          variable=auto_stop_var, onvalue="on", offvalue="off")
+        auto_stop_check.pack(anchor="w", pady=5)
+
+        def save_steam_settings():
+            mode_val = "prompt" if "Prompt" in launch_mode_var.get() else "auto"
+            stop_val = "1" if auto_stop_var.get() == "on" else "0"
+
+            self.steam_auto_track_mode = mode_val
+            self.steam_auto_stop = (stop_val == "1")
+
+            self.cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('steam_mode', ?)", (mode_val,))
+            self.cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('steam_auto_stop', ?)", (stop_val,))
+            self.conn.commit()
+
+            messagebox.showinfo("Success", "Steam settings saved!", parent=dialog)
+
+        ctk.CTkButton(steam_options_frame, text="Save Steam Settings", command=save_steam_settings,
+                      fg_color="#28a745", hover_color="#218838").pack(pady=(12, 10))
+
+        # Status & Diagnostic Box
+        diag_frame = ctk.CTkFrame(tab_steam, corner_radius=10)
+        diag_frame.pack(fill="x", padx=20, pady=(10, 5))
+
+        ctk.CTkLabel(diag_frame, text="Live Steam Status", font=("Helvetica", 12, "bold")).pack(pady=(8, 2))
+
+        status_text_var = tk.StringVar(value="Checking Steam status...")
+        status_display = ctk.CTkLabel(diag_frame, textvariable=status_text_var, font=("Helvetica", 11), text_color="#3a7ebf", wraplength=380)
+        status_display.pack(pady=2, padx=10)
+
+        def check_current_status():
+            appid = self.get_running_steam_appid()
+            if appid == 0:
+                steam_path = self.get_steam_install_path()
+                if steam_path:
+                    status_text_var.set("Steam client found. No game is currently running.")
+                else:
+                    status_text_var.set("Steam client not detected on this machine.")
+            else:
+                cached_name = self.steam_name_cache.get(appid)
+                if cached_name:
+                    status_text_var.set(f"Detected running game: {cached_name} (AppID: {appid})")
+                else:
+                    local_name = self.find_local_steam_game_name(appid)
+                    if local_name:
+                        self.save_steam_name_to_cache(appid, local_name)
+                        status_text_var.set(f"Detected running game: {local_name} (AppID: {appid})")
+                    else:
+                        status_text_var.set(f"Detected running AppID: {appid} (querying Steam...)")
+                        def async_lookup():
+                            name = self.fetch_steam_store_name(appid) or f"Steam Game ({appid})"
+                            def update_ui():
+                                self.save_steam_name_to_cache(appid, name)
+                                status_text_var.set(f"Detected running game: {name} (AppID: {appid})")
+                            try:
+                                self.root.after(0, update_ui)
+                            except Exception:
+                                pass
+                        threading.Thread(target=async_lookup, daemon=True).start()
+
+        ctk.CTkButton(diag_frame, text="Check Now", width=90, height=26, command=check_current_status).pack(pady=(4, 8))
+        check_current_status()
 
         # --- APPEARANCE TAB ---
         ctk.CTkLabel(tab_appearance, text="UI Theme:", font=("Helvetica", 14, "bold")).pack(pady=(30, 10))
