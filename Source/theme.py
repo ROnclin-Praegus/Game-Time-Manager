@@ -16,6 +16,7 @@ C = dict(DARK)  # colors of the current mode; painted widgets read it on every p
 BASE = Template("""
 * { font-family: "$font"; font-size: 14px; color: $text; outline: none; }
 QMainWindow, QDialog, #page, #scrolled { background: $bg; }
+#timers { background: $panel; }
 QLabel, QScrollArea { background: transparent; border: none; }
 #sidebar { background: $side; border-right: 1px solid $line; }
 QFrame[card="true"] { background: $panel; border: 1px solid $line; border-radius: 8px; }
@@ -58,6 +59,10 @@ QPushButton[nav="true"] { background: transparent; border: none; border-left: 3p
     color: $muted; font-size: 15px; text-align: left; padding: 13px 18px; }
 QPushButton[nav="true"]:hover, QPushButton[nav="true"]:focus { color: $text; background: $panel; }
 QPushButton[nav="true"]:checked { color: $cyan; background: $cyan_fill; border-left: 3px solid $cyan; }
+QPushButton[timer="true"] { background: $field; border: 1px solid $line; color: $muted; text-align: left;
+    padding: 7px 12px; }
+QPushButton[timer="true"]:hover, QPushButton[timer="true"]:focus { border-color: $cyan; }
+QPushButton[timer="true"]:checked { background: $cyan_fill; border-color: $cyan; color: $text; }
 QPushButton[chip="true"] { background: $field; border: 1px solid $line; color: $muted; padding: 7px 12px; }
 QPushButton[chip="true"]:hover, QPushButton[chip="true"]:focus { border-color: $pink; }
 QPushButton[chip="true"]:checked { background: $pink_hover; border-color: $pink; color: $text; }

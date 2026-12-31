@@ -4,14 +4,14 @@ import sqlite3
 import time
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 import stats
 from database import BASE_DIR
-from widgets import (ComboBox, DonutChart, GamePicker, GamerDialog, GlowButton, Switch, Table, TagPicker, TimerPanel, ask_name,
-                     card, confirm, inform, label)
+from widgets import (ComboBox, DonutChart, GamePicker, GamerDialog, GlowButton, Switch, Table, TagPicker, TimerPanel, TimerRow,
+                     ask_name, card, confirm, inform, label)
 
 ENTRY_HEADERS = ["Game", "Tags", "Start", "End", "Total"]
 ENTRY_WIDTHS = [0, 0, 170, 170, 120]
@@ -30,7 +30,7 @@ class Page(QWidget):
     def __init__(self, window, title):
         super().__init__(objectName="page")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.window_, self.db, self.tracker = window, window.db, window.tracker
+        self.window_, self.db, self.timers = window, window.db, window.timers
         self.layout_ = QVBoxLayout(self)
         self.layout_.setContentsMargins(28, 22, 28, 12)
         self.layout_.setSpacing(16)
@@ -43,8 +43,10 @@ class Page(QWidget):
 class DashboardPage(Page):
     def __init__(self, window):
         super().__init__(window, "Dashboard")
+        top = QHBoxLayout()
+        top.setSpacing(16)
         frame, box = card()
-        box.addWidget(TimerPanel(self.tracker))
+        box.addWidget(TimerPanel(self.timers), 1)
         self.game = label("", "game", wrap=True)
         self.tags = label("", "pink", wrap=True)
         self.times = label("", "mono")
@@ -52,15 +54,38 @@ class DashboardPage(Page):
             widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(widget)
         controls = QHBoxLayout()
-        controls.setSpacing(14)
         self.start = GlowButton("START", self.on_start, "green", big=True)
-        self.stop = GlowButton("STOP", self.tracker.stop, "red", big=True)
-        self.save = GlowButton("SAVE", self.tracker.save, "cyan", big=True)
+        self.stop = GlowButton("PAUSE", lambda: self.timers.stop(self.timers.current), "red", big=True)
+        self.save = GlowButton("SAVE", lambda: self.timers.save([self.timers.current]), "cyan", big=True)
         self.reset = GlowButton("RESET", self.on_reset, "muted", big=True)
         for button in (self.start, self.stop, self.save, self.reset):
             controls.addWidget(button)
         box.addLayout(controls)
-        self.layout_.addWidget(frame)
+        top.addWidget(frame, 3)
+
+        frame, box = card()
+        box.addWidget(label("Timers", "heading"))
+        area = QScrollArea(widgetResizable=True)
+        inner = QWidget(objectName="timers")
+        self.row_box = QVBoxLayout(inner)
+        self.row_box.setContentsMargins(0, 0, 4, 0)
+        self.rows = []
+        self.no_timers = label("No open timers. Start one for the story and another for a DLC, each with its own tags.",
+                               "muted", wrap=True)
+        self.row_box.addWidget(self.no_timers)
+        self.row_box.addStretch()
+        area.setWidget(inner)
+        box.addWidget(area, 1)
+        self.single = Switch("One at a time", self.timers.one_at_a_time, self.timers.set_one_at_a_time)
+        self.single.setToolTip("Starting or resuming a timer pauses the others")
+        box.addWidget(self.single)
+        self.save_all = GlowButton("Save all", lambda: self.timers.save(self.timers.items))
+        row = QHBoxLayout()
+        row.addWidget(GlowButton("+ New timer", self.new_timer, "green"), 1)
+        row.addWidget(self.save_all)
+        box.addLayout(row)
+        top.addWidget(frame, 2)
+        self.layout_.addLayout(top)
 
         tiles = QHBoxLayout()
         tiles.setSpacing(16)
@@ -78,40 +103,60 @@ class DashboardPage(Page):
         self.recent = Table(ENTRY_HEADERS, ENTRY_WIDTHS)
         self.recent.setMinimumHeight(80)
         self.layout_.addWidget(self.recent, 1)
-        self.tracker.changed.connect(self.show_session)
+        self.ticker = QTimer(self, interval=250, timeout=self.show_rows)
+        self.timers.changed.connect(self.show_session)
         self.show_session()
 
     def show_session(self):
-        t = self.tracker
-        self.game.setText((t.game or "Unnamed session") if t.active else "Ready to play")
-        self.tags.setText(t.tags)
-        self.tags.setVisible(bool(t.tags))
-        self.times.setText(f"Started: {t.started or '--/--/---- --:--:--'}    Ended: {t.ended or '--/--/---- --:--:--'}")
-        self.start.setText("RESUME" if t.active and not t.running else "START")
-        self.start.setEnabled(not t.running)
-        self.stop.setEnabled(t.running)
-        self.save.setEnabled(t.active)
-        self.reset.setEnabled(t.active)
+        t = self.timers.current
+        self.game.setText((t.game or "Unnamed session") if t else "Ready to play")
+        self.tags.setText(t.tags if t else "")
+        self.tags.setVisible(bool(t and t.tags))
+        self.times.setText(f"Started: {t.started if t else '--/--/---- --:--:--'}")
+        self.start.setText("RESUME" if t and not t.running else "START")
+        self.start.setEnabled(not (t and t.running))
+        self.stop.setEnabled(bool(t and t.running))
+        self.save.setEnabled(bool(t))
+        self.reset.setEnabled(bool(t))
+        self.save_all.setEnabled(len(self.timers.items) > 1)
+
+        if [row.timer for row in self.rows] != self.timers.items:
+            for row in self.rows:
+                row.hide()
+                row.deleteLater()
+            self.rows = [TimerRow(self.timers, timer) for timer in self.timers.items]
+            for i, row in enumerate(self.rows):
+                self.row_box.insertWidget(i, row)
+            self.no_timers.setVisible(not self.rows)
+        self.show_rows()
+        self.ticker.start() if self.timers.running else self.ticker.stop()
+
+    def show_rows(self):
+        for row in self.rows:
+            row.refresh()
 
     def on_start(self):
-        if self.tracker.active:
-            self.tracker.resume()
-            return
-        dialog = GamerDialog(self.window_, "New session")
-        game = game_field(dialog, self.db, "Game name (optional)")
+        if self.timers.current:
+            self.timers.resume(self.timers.current)
+        else:
+            self.new_timer()
+
+    def new_timer(self):
+        dialog = GamerDialog(self.window_, "New timer")
+        current = self.timers.current
+        game = game_field(dialog, self.db, "Game name (optional)", current.game if current else "")
         dialog.body.addWidget(label("Tags", "muted"))
         tags = TagPicker(self.db.tags())
         dialog.body.addWidget(tags)
         dialog.add_button("Cancel", dialog.reject, "muted")
         dialog.add_button("Start", dialog.accept, "green", default=True)
         game.setFocus()
-        # Steam or a command can start a session while this dialog is open; that one wins
-        if dialog.exec() == QDialog.DialogCode.Accepted and not self.tracker.active:
-            self.tracker.start(game.text().strip(), tags.text())
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.timers.start(game.text().strip(), tags.text())
 
     def on_reset(self):
-        self.tracker.reset()
-        self.window_.notify("Timer reset.")
+        self.timers.discard(self.timers.current)
+        self.window_.notify("Timer discarded.")
 
     def refresh(self):
         rows = self.db.history()

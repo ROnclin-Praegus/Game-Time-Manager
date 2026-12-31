@@ -144,19 +144,21 @@ class ComboBox(QComboBox):
 class TimerPanel(QWidget):
     """Big clock with a border that glows and pulses while a session runs."""
 
-    def __init__(self, tracker):
+    def __init__(self, timers):
         super().__init__()
-        self.tracker = tracker
-        self.setMinimumSize(460, 150)
+        self.timers = timers
+        self.setMinimumSize(360, 150)
         self.ticker = QTimer(self, interval=33, timeout=self.update)
-        tracker.changed.connect(self._on_change)
+        timers.changed.connect(self._on_change)
 
     def _on_change(self):
-        self.ticker.start() if self.tracker.running else self.ticker.stop()
+        timer = self.timers.current
+        self.ticker.start() if timer and timer.running else self.ticker.stop()
         self.update()
 
     def paintEvent(self, event):
-        running, active = self.tracker.running, self.tracker.active
+        timer = self.timers.current
+        running, active = bool(timer and timer.running), timer is not None
         color = QColor(C["green"] if running else C["cyan"] if active else C["muted"])
         glow = 0.7 + 0.3 * math.sin(time.time() * 3) if running else 0.35 if active else 0
         painter = QPainter(self)
@@ -192,11 +194,48 @@ class TimerPanel(QWidget):
         font.setBold(True)
         font.setPixelSize(int(min(box.width() / 7.2, box.height() * 0.5)))
         path = QPainterPath()
-        path.addText(0, 0, font, format_clock(self.tracker.elapsed))
+        path.addText(0, 0, font, format_clock(timer.elapsed if timer else 0))
         bounds = path.boundingRect()
         path.translate(box.center() - bounds.center() + QPointF(0, 14))
         halo(lambda: painter.drawPath(path), (4, 8, 13), 0.10)
         painter.fillPath(path, color)
+
+
+class TimerRow(QWidget):
+    """A timer in the list: click it to show it on the big clock, or pause and resume it directly."""
+
+    def __init__(self, timers, timer):
+        super().__init__()
+        self.timers, self.timer = timers, timer
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self.pick = QPushButton(checkable=True)
+        self.pick.setProperty("timer", True)
+        self.pick.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick.setMinimumWidth(120)
+        self.pick.setToolTip(f"{timer.game or 'Unnamed session'}\n{timer.tags or 'No tags'}")
+        self.pick.clicked.connect(lambda: timers.select(timer))
+        self.toggle = GlowButton("", lambda: timers.stop(timer) if timer.running else timers.resume(timer), "green")
+        self.toggle.setFixedWidth(92)
+        row.addWidget(self.pick, 1)
+        row.addWidget(self.toggle)
+
+    def refresh(self):
+        timer = self.timer
+        self.pick.setChecked(timer is self.timers.current)
+        self.toggle.setText("Pause" if timer.running else "Resume")
+        room = self.pick.width() - 26
+        metrics = self.pick.fontMetrics()
+        clock = format_clock(timer.elapsed)[:-3]
+        # Tags first: they tell timers of one game apart when the text is cut off
+        name = " · ".join(filter(None, (timer.tags, timer.game or "Unnamed session")))
+        name = metrics.elidedText(name, Qt.TextElideMode.ElideRight, room).replace("&", "&&")
+        self.pick.setText(f"{name}\n{'●' if timer.running else 'II'} {clock}")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.refresh()
 
 
 class DonutChart(QWidget):

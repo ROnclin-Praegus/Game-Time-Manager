@@ -9,7 +9,8 @@ Game Time Manager is a lightweight, local desktop application built in Python de
 
 * **Automatic Steam Game Detection:** Automatically detects when you launch and exit games on Steam. The app retrieves the game name directly from Steam without needing any CMD or PowerShell commands, and can prompt you to track or start/stop automatically. You can toggle this on or off in Settings under "Steam"!
 * **Integrated Pre-Game Tracker:** Launch the app with a game name to be greeted by a quick prompt to select tags and start tracking immediately—perfect for integration with game launchers or shortcuts.
-* **Live Time Tracking:** Start, stop, and reset a real-time stopwatch directly from the graphical interface.
+* **Live Time Tracking:** Start, pause, and reset a real-time stopwatch directly from the graphical interface.
+* **Multiple Timers:** Keep several timers open, each with its own tags, for example one for the main story and one for a DLC. With **One at a time** on, starting one timer pauses the others. Switch it off to let them run together.
 * **Game Names & Custom Tags:** Attach a specific game name to your sessions. Use the built-in "Settings" menu to create, edit, and delete custom tags (e.g., "Ranked", "Casual", "Co-op") and assign them to your entries.
 * **Persistent History Log:** All finished sessions are automatically saved to a local SQLite database (`Game Time.db`) and displayed in a neat table within the app.
 * **Manual Entry Management:** Forgot to start the timer? You can manually add past sessions, or edit existing ones. The app will automatically calculate the total time between your start and end dates.
@@ -45,7 +46,7 @@ GameTimeManager
 ### 2. Automatic Steam Detection (Zero Commands Needed)
 Open the app, open **Settings** in the side menu, and switch on **Enable Steam detection** under **Steam**.
 * When you launch any Steam game, the app detects it and opens the Pre-Game Tracker prompt (or starts automatically based on your preference).
-* When you close the game, it will automatically save and reset the timer, unless you turn that off under **Steam**.
+* When you close the game, it will automatically save all timers of that game, unless you turn that off under **Steam**.
 
 ### 3. Integrated Launcher (Pre-Game Tracker via CLI)
 To use the app as a prompt when launching a game, run:
@@ -64,7 +65,9 @@ GameTimeManager start "game name" "Tag1, Tag2"
 
 Only tags that already exist in Settings are used; other tags are ignored.
 
-To stop and save the current timer:
+Starting the same game with other tags adds a timer next to the open one. Starting another game saves the open timers first.
+
+To stop and save all open timers:
 ```bash
 GameTimeManager stop
 ```

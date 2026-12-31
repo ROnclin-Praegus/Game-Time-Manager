@@ -12,7 +12,7 @@ import theme
 from pages import DashboardPage, GamesPage, HistoryPage, ReportPage, SettingsPage, StatsPage
 from stats import format_clock, split_tags
 from steam import SteamWatcher
-from tracker import Tracker
+from tracker import Timers
 from widgets import GamerDialog, GlowButton, TagPicker, choose, glyph_icon, label
 
 VERSION = "v2.0.0"
@@ -25,12 +25,12 @@ class MainWindow(QMainWindow):
     def __init__(self, db, port=IPC_PORT):
         super().__init__()
         self.db = db
-        self.tracker = Tracker(db, self)
+        self.timers = Timers(db, self)
         self.steam = SteamWatcher(db, self)
         self.pre_game = None
         self.slide = None
         self.setWindowTitle("Game Time Manager")
-        self.setMinimumSize(1000, 640)
+        self.setMinimumSize(1000, 670)
         room = self.screen().availableSize()
         self.resize(min(1240, room.width() - 40), min(820, room.height() - 60))
 
@@ -59,8 +59,8 @@ class MainWindow(QMainWindow):
         self.apply_theme()
         self.go_to(0)
 
-        self.tracker.changed.connect(self._on_tracker)
-        self.tracker.saved.connect(self._on_saved)
+        self.timers.changed.connect(self._on_timers)
+        self.timers.saved.connect(self._on_saved)
         self.mini_timer = QTimer(self, interval=250, timeout=self._show_mini)
         self.steam.started.connect(self._on_steam_started)
         self.steam.closed.connect(self._on_steam_closed)
@@ -149,16 +149,17 @@ class MainWindow(QMainWindow):
         webbrowser.open("https://www.dominos.nl/menu-pizza/pizza-hawaii-phaw")
 
     # --- Timer ---
-    def _on_tracker(self):
-        self.mini_timer.start() if self.tracker.running else self.mini_timer.stop()
+    def _on_timers(self):
+        self.mini_timer.start() if self.timers.running else self.mini_timer.stop()
         self._show_mini()
 
     def _show_mini(self):
-        self.mini.setText(f"● {format_clock(self.tracker.elapsed)[:-3]}" if self.tracker.active else "")
+        lines = [f"{'●' if t.running else 'II'} {format_clock(t.elapsed)[:-3]}" for t in self.timers.items]
+        self.mini.setText("\n".join(lines[:4] + ["..."] * (len(lines) > 4)))
 
     def _on_saved(self):
         self.refresh()
-        self.notify("Session saved!", "green")
+        self.notify("Time saved!", "green")
 
     # --- Pre-game tracker ---
     def open_pre_game(self, game, steam_appid=None):
@@ -183,7 +184,7 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
             if result:
                 self.show()
-                self.tracker.start(game, tags.text(), steam_appid)
+                self.timers.start_game(game, tags.text(), steam_appid)
             elif not self.isVisible():
                 QApplication.quit()
 
@@ -197,10 +198,10 @@ class MainWindow(QMainWindow):
         return "auto" if self.db.setting("steam_mode") == "auto" else "prompt"
 
     def _on_steam_started(self, appid, name):
-        if self.tracker.running or self.pre_game:
+        if self.timers.running or self.pre_game:
             return
         if self.steam_mode() == "auto":
-            self.tracker.start(name, steam_appid=appid)
+            self.timers.start_game(name, steam_appid=appid)
             self.notify(f"Steam: started tracking '{name}'")
         else:
             self.open_pre_game(name, appid)
@@ -208,9 +209,8 @@ class MainWindow(QMainWindow):
     def _on_steam_closed(self):
         if self.pre_game and self.pre_game.steam_appid is not None:
             self.pre_game.reject()
-        if (self.tracker.running and self.tracker.steam_appid is not None
-                and self.db.setting("steam_auto_stop", "1") != "0"):
-            self.tracker.save()
+        if (self.db.setting("steam_auto_stop", "1") != "0"
+                and self.timers.save(t for t in self.timers.items if t.steam_appid is not None)):
             self.notify("Steam: game closed, session saved!", "green")
 
     # --- Commands from another GameTimeManager process ---
@@ -240,11 +240,11 @@ class MainWindow(QMainWindow):
             known = {tag.lower(): tag for tag in self.db.tags()}
             wanted = split_tags(tags)
             valid = [known[t.lower()] for t in wanted if t.lower() in known]
-            self.tracker.start(game, ", ".join(valid))
+            self.timers.start_game(game, ", ".join(valid))
             ignored = len(wanted) - len(valid)
             self.notify(f"Command: started '{game}'" + (f" ({ignored} unknown tag(s) ignored)" if ignored else ""))
         elif command == "stop":
-            if self.tracker.save():
+            if self.timers.save(self.timers.items):
                 self.notify("Command: stopped and saved!", "green")
             else:
                 self.notify("Command: nothing to save.", "red")
@@ -273,7 +273,7 @@ class MainWindow(QMainWindow):
 
     # --- Closing ---
     def closeEvent(self, event):
-        if self.tracker.active:
+        if self.timers.items:
             answer = choose(self, "Unsaved time", "You have an active timer or unsaved time.\nWhat would you like to do?",
                             [("cancel", "Cancel", "muted"), ("discard", "Discard & exit", "red"),
                              ("save", "Save & exit", "green")])
@@ -281,6 +281,6 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             if answer == "save":
-                self.tracker.save()
+                self.timers.save(self.timers.items)
         event.accept()
         QApplication.quit()

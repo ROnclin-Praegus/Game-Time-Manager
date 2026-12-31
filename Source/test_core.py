@@ -6,7 +6,7 @@ import unittest
 
 import stats
 from database import Database
-from tracker import Tracker
+from tracker import Timers
 
 
 class CoreTest(unittest.TestCase):
@@ -24,17 +24,42 @@ class CoreTest(unittest.TestCase):
         for bad in ("", None, "1:2", "abc", "--:--:--"):
             self.assertIsNone(stats.parse_seconds(bad))
 
-    def test_starting_a_new_session_saves_the_open_one(self):
-        tracker = Tracker(self.db)
-        tracker.start("A", "x")
-        tracker.stop()
-        tracker.resume()
-        self.assertTrue(tracker.running)
-        tracker.start("B")
-        self.assertEqual([row[1:3] for row in self.db.history()], [("A", "x")])
-        tracker.reset()
-        self.assertFalse(tracker.save())
-        self.assertEqual(len(self.db.history()), 1)
+    def test_story_and_dlc_timers(self):
+        timers = Timers(self.db)
+        timers.start("G", "story", steam_appid=7)
+        story = timers.current
+        story._since -= 60
+        timers.start("G", "dlc")
+        dlc = timers.current
+        self.assertEqual((story.running, dlc.running, dlc.steam_appid), (False, True, 7))
+        dlc._since -= 5
+        timers.resume(story)
+        self.assertEqual(timers.running, [story])
+
+        timers.set_one_at_a_time(False)
+        timers.resume(dlc)
+        self.assertEqual(timers.running, [story, dlc])
+        timers.set_one_at_a_time(True)
+        self.assertEqual(timers.running, [dlc])
+
+        timers.save([dlc])
+        self.assertIs(timers.current, story)
+        self.assertEqual(timers.save(timers.items), 1)
+        self.assertIsNone(timers.current)
+        rows = [(row[2], int(stats.parse_seconds(row[5]))) for row in self.db.history()]
+        self.assertEqual(rows, [("story", 60), ("dlc", 5)])
+
+    def test_starting_from_steam_or_a_command(self):
+        timers = Timers(self.db)
+        timers.start_game("G", "story")
+        timers.start_game("G", "dlc")
+        self.assertEqual(len(timers.items), 2)  # another part of the same game
+        timers.start_game("G", "dlc")
+        self.assertEqual((len(timers.items), len(self.db.history())), (2, 1))
+        timers.start_game("Other")
+        self.assertEqual((len(timers.items), len(self.db.history())), (1, 3))
+        timers.discard(timers.current)
+        self.assertEqual(timers.save(timers.items), 0)
 
     def test_swap_dlcs(self):
         for name in ("one", "two", "three"):
