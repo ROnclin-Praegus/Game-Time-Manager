@@ -127,15 +127,15 @@ class SteamWatcher(QObject):
             return name
         if appid not in self.lookups:
             self.lookups.add(appid)
-            self._in_background(self.name_found, appid, lambda: store_name(appid) or f"Steam Game ({appid})")
+            self.in_background(self.name_found, appid, lambda: store_name(appid) or f"Steam Game ({appid})")
         return None
 
     def find_dlcs(self, game, appid):
         """Ask the store; dlcs_found follows."""
-        self._in_background(self.dlcs_found, game, lambda: store_dlcs(appid))
+        self.in_background(self.dlcs_found, game, lambda: store_dlcs(appid))
 
     @staticmethod
-    def _in_background(signal, key, look_up):
+    def in_background(signal, key, look_up):
         def work():
             result = look_up()
             try:

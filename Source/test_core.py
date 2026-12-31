@@ -1,10 +1,12 @@
 """Run with: python -m unittest (from the Source folder). Uses temporary databases only."""
+import json
 import os
 import sqlite3
 import tempfile
 import unittest
 from unittest import mock
 
+import hltb
 import stats
 import steam
 from database import Database
@@ -125,6 +127,18 @@ class CoreTest(unittest.TestCase):
         self.assertIn("DLC 1 (First):", report)
         self.assertIn("DLC 2 (DLC 2 - name missing):", report)
         self.assertTrue(report.endswith("Total time:\nany%: 01:00:00.00\n100%: 02:00:00.00\n"))
+
+    def test_hours_from_hltb(self):
+        self.assertEqual(hltb.game_id("https://howlongtobeat.com/game/62941?x=1"), "62941")
+        self.assertIsNone(hltb.game_id("https://howlongtobeat.com/?q=Hades"))
+        game = {"game_name": "Hades", "comp_main": 85040, "comp_plus": 0, "comp_100": 342913}
+        data = json.dumps({"props": {"pageProps": {"game": {"data": {"game": [game]}}}}})
+        page = f'<script id="__NEXT_DATA__" type="application/json">{data}</script>'
+        self.assertEqual(hltb.parse_page(page), ("Hades", [23.5, None, 95]))
+        with mock.patch("urllib.request.urlopen") as opened:
+            for body in (b"<html>new site</html>", page.replace("comp_main", "x").encode()):
+                opened.return_value.__enter__.return_value.read.return_value = body
+                self.assertIn("has changed", hltb.fetch("1"))
 
     def test_dlcs_from_steam(self):
         self.db.save_steam_name(7, "ELDEN RING")

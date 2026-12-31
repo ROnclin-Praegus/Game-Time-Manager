@@ -6,11 +6,12 @@ import webbrowser
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QKeySequenceEdit, QLineEdit,
-                               QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QKeySequenceEdit,
+                               QLineEdit, QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
+import hltb
 import stats
 from database import BASE_DIR
 from widgets import (ComboBox, DonutChart, GamePicker, GamerDialog, GlowButton, Switch, Table, TagPicker,
@@ -315,6 +316,8 @@ class StatsPage(Page):
 
 
 class GamesPage(Page):
+    times_found = Signal(str, object)  # game, what hltb.fetch returned
+
     def __init__(self, window):
         super().__init__(window, "Games & DLC")
         row = QHBoxLayout()
@@ -356,7 +359,9 @@ class GamesPage(Page):
         box.addLayout(hours)
         look_up = QHBoxLayout()
         look_up.addWidget(self.progress, 1)
-        look_up.addWidget(GlowButton("HowLongToBeat", self.open_hltb, "pink"))
+        self.look_up = GlowButton("HowLongToBeat", self.ask_hltb, "pink")
+        self.times_found.connect(self.fill_hours)
+        look_up.addWidget(self.look_up)
         box.addLayout(look_up)
         dlc_row = QHBoxLayout()
         dlc_row.addWidget(label("DLCs", "heading"), 1)
@@ -419,11 +424,54 @@ class GamesPage(Page):
             self.db.set_hours(game, *hours)
             self.show_progress(game, hours)
 
-    def open_hltb(self):
-        # HowLongToBeat has no public API and forbids reading its pages automatically, so the hours are typed in
-        if self.picker.current():
-            webbrowser.open(f"https://howlongtobeat.com/?q={quote_plus(self.picker.current())}")
-            self.window_.notify("Type the hours from the page into the fields.")
+    def ask_hltb(self):
+        game = self.picker.current()
+        if not game:
+            return
+        dialog = GamerDialog(self.window_, "HowLongToBeat", 560)
+        dialog.body.addWidget(label(f"Open the site, go to the page of {game} and copy its address. "
+                                    "The link then appears here.", "muted", wrap=True))
+        link = dialog.add_field("Link of the game page", "", "https://howlongtobeat.com/game/...")
+        clipboard = QApplication.clipboard()
+
+        def paste():
+            if hltb.game_id(clipboard.text()):
+                link.setText(clipboard.text().strip())
+
+        def get():
+            if hltb.game_id(link.text()):
+                dialog.accept()
+            else:
+                dialog.show_error("This is not the link of a HowLongToBeat game page.")
+
+        dialog.add_button("Cancel", dialog.reject, "muted")
+        dialog.add_button("Open site", lambda: webbrowser.open(f"https://howlongtobeat.com/?q={quote_plus(game)}"),
+                          "pink")
+        dialog.add_button("Get times", get, "green", default=True)
+        clipboard.dataChanged.connect(paste)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        clipboard.dataChanged.disconnect(paste)
+        if accepted:
+            number = hltb.game_id(link.text())
+            self.look_up.setEnabled(False)
+            self.look_up.setText("Searching...")
+            self.window_.steam.in_background(self.times_found, game, lambda: hltb.fetch(number))
+
+    def fill_hours(self, game, result):
+        self.look_up.setEnabled(True)
+        self.look_up.setText("HowLongToBeat")
+        if isinstance(result, str):
+            self.window_.notify(result, "red")
+            return
+        name, found = result
+        if not any(found):
+            self.window_.notify(f"HowLongToBeat has no times for '{name}'.", "red")
+            return
+        # A time the site does not have leaves the typed one alone
+        self.db.set_hours(game, *(new or old for new, old in zip(found, self.db.game_info(game)[1:])))
+        if game == self.picker.current():
+            self.show_game(game)
+        self.window_.notify(f"Saved the times of '{name}' for {game}.", "green")
 
     def add_game(self):
         added = []
