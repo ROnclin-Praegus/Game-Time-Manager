@@ -1,4 +1,5 @@
 """Run with: python -m unittest (from the Source folder). Uses temporary databases only."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -128,6 +129,42 @@ class CoreTest(unittest.TestCase):
         self.assertIn("DLC 1 (First):", report)
         self.assertIn("DLC 2 (DLC 2 - name missing):", report)
         self.assertTrue(report.endswith("Total time:\nany%: 01:00:00.00\n100%: 02:00:00.00\n"))
+
+    def test_numbered_dlc_tags_get_the_name(self):
+        for tags in ("Solo, DLC 2 - any%", "DLC 1 - 100%", "DLC 3 - any%", "Base game - any%"):
+            self.db.add_entry("G", tags, "02/01/2026 10:00:00", "", "01:00:00.00")
+        self.db.add_entry("Other", "DLC 1 - any%", "02/01/2026 10:00:00", "", "01:00:00.00")
+        with self.db.conn as c:  # as an older version stored them
+            c.executemany("INSERT INTO dlcs (game_name, dlc_name) VALUES ('G', ?)", [("One",), ("Two, the end",)])
+            c.execute("INSERT INTO tags (tag_name) VALUES ('DLC 1 - any%')")
+        self.db.close()
+        self.db.open()
+
+        def tags():
+            return [row[2] for row in reversed(self.db.history())]
+
+        copy = os.path.join(self.folder, "Game Time before DLC names.db")
+        self.assertEqual(tags(), ["Solo, Two the end - any%", "One - 100%", "DLC 3 - any%", "Base game - any%",
+                                  "DLC 1 - any%"])
+        with contextlib.closing(sqlite3.connect(copy)) as before:
+            self.assertEqual(before.execute("SELECT tags FROM history").fetchone(), ("Solo, DLC 2 - any%",))
+        self.assertEqual(self.db.tags(), [])
+
+        self.db.swap_dlcs("G", "One", "Two the end")
+        self.db.rename_dlc("G", "One", "First, new")
+        self.db.add_dlc("G", "Three")
+        self.assertEqual(tags()[:3], ["Solo, Two the end - any%", "First new - 100%", "Three - any%"])
+        self.db.add_entry("G", "DLC 1 - any%", "", "", "")
+        self.assertEqual(tags()[-1], "Two the end - any%")
+        self.db.delete_dlc("G", "Three")
+        report = stats.build_report("G", self.db.history(), self.db.dlcs("G"))
+        self.assertIn("DLC 2 (First new):\nStarted: 02/01/2026", report)
+        self.assertIn("\nThree:\nStarted: 02/01/2026", report)
+
+        timers = Timers(self.db)
+        timers.start("G", "Solo, First new - any%")
+        timers.rename_dlc("G", "First new", "X")
+        self.assertEqual(timers.current.tags, "Solo, X - any%")
 
     def test_sessions_from_the_phone(self):
         phone = api.PhoneApi(self.db)

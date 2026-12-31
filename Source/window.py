@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, 
 import theme
 from api import PhoneApi
 from pages import DashboardPage, GamesPage, HistoryPage, ReportPage, SettingsPage, StatsPage
-from stats import format_clock, split_tags
+from stats import dlc_tags, format_clock, split_tags
 from steam import SteamWatcher
 from tracker import Timers
 from tray import Hotkeys, Toast, Tray
@@ -239,7 +239,7 @@ class MainWindow(QMainWindow):
         dialog.body.addWidget(label("Do you want to track time for this game?"))
         dialog.body.addWidget(label(game, "game", wrap=True))
         dialog.body.addWidget(label("Tags (optional)", "muted"))
-        tags = TagPicker(self.db.tags())
+        tags = TagPicker(self.db.tags(), dlcs=self.db.dlcs(game), max_rows=6)
         dialog.body.addWidget(tags)
         dialog.add_button("No", dialog.reject, "red")
         dialog.add_button("Yes, track", dialog.accept, "green", default=True)
@@ -319,8 +319,9 @@ class MainWindow(QMainWindow):
         elif command == "launch":
             self.open_pre_game(game)
         elif command == "start":
-            known = {tag.lower(): tag for tag in self.db.tags()}
-            wanted = split_tags(tags)
+            of_dlcs = [tag for name in self.db.dlcs(game) for tag in dlc_tags(name)]
+            known = {tag.lower(): tag for tag in self.db.tags() + of_dlcs}
+            wanted = split_tags(self.db.name_dlc_tags(game, tags))
             valid = [known[t.lower()] for t in wanted if t.lower() in known]
             self.timers.start_game(game, ", ".join(valid))
             ignored = len(wanted) - len(valid)

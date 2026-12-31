@@ -3,6 +3,8 @@ import re
 from datetime import datetime
 
 STAMP = "%d/%m/%Y %H:%M:%S"
+# How sessions named a DLC before: by its place in the list instead of by its name
+NUMBERED_DLC = re.compile(r"DLC (\d+) - (any%|100%)", re.IGNORECASE)
 
 
 def parse_stamp(text):
@@ -42,6 +44,15 @@ def split_tags(tags):
     return [t.strip() for t in (tags or "").split(",") if t.strip()]
 
 
+def dlc_tags(name):
+    return [f"{name} - any%", f"{name} - 100%"]
+
+
+def rename_dlc_tags(tags, old, new):
+    names = dict(zip(dlc_tags(old), dlc_tags(new)))
+    return ", ".join(names.get(tag, tag) for tag in split_tags(tags))
+
+
 def filter_history(rows, start=None, end=None, game=None, tag=None):
     """Keep rows (id, game, tags, start, end, total) that match every given filter."""
     kept = []
@@ -72,7 +83,7 @@ def totals_by_game_and_tag(rows, only_tag=None):
 
 
 def build_report(game, rows, dlcs):
-    """Timeline of one game from the tags 'Base game - any%', 'DLC 1 - 100%' and so on."""
+    """Timeline of one game from the tags 'Base game - any%', '<DLC name> - 100%' and so on."""
     sessions = []
     for row in rows:
         when = parse_stamp(row[3])
@@ -85,7 +96,7 @@ def build_report(game, rows, dlcs):
         return format_clock(int(seconds))
 
     def section(title, prefix, is_base_game):
-        any_tag, full_tag = f"{prefix} - any%", f"{prefix} - 100%"
+        any_tag, full_tag = dlc_tags(prefix)
         played = [when for when, tags, _ in sessions if any_tag in tags or full_tag in tags]
         full = [when for when, tags, _ in sessions if full_tag in tags]
         any_time = sum(sec for _, tags, sec in sessions if any_tag in tags)
@@ -101,11 +112,14 @@ def build_report(game, rows, dlcs):
                 f"100%'d: {day(full, -1)} - time: {clock(full_time)}\n\n---\n\n")
         return text, any_time, full_time
 
-    numbers = [int(n) for row in rows if row[1] == game for n in re.findall(r"DLC (\d+) -", row[2], re.IGNORECASE)]
     sections = [section("Base game", "Base game", True)]
-    for i in range(1, max([len(dlcs), *numbers]) + 1):
-        name = dlcs[i - 1] if i <= len(dlcs) else f"DLC {i} - name missing"
-        sections.append(section(f"DLC {i} ({name})", f"DLC {i}", False))
+    sections += [section(f"DLC {i} ({name})", name, False) for i, name in enumerate(dlcs, 1)]
+    # Sessions of a DLC that is not in the list (any more) keep their place in the report
+    matches = (re.fullmatch(r"(.+) - (any%|100%)", tag) for _, tags, _ in sessions for tag in tags)
+    others = {match[1] for match in matches if match}
+    for name in sorted(others - {"Base game", *dlcs}):
+        numbered = NUMBERED_DLC.fullmatch(f"{name} - any%")
+        sections.append(section(f"{name} ({name} - name missing)" if numbered else name, name, False))
 
     return (f"Timeline ({game}):\n\n" + "".join(s[0] for s in sections)
             + f"Total time:\nany%: {clock(sum(s[1] for s in sections))}\n100%: {clock(sum(s[2] for s in sections))}\n")

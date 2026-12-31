@@ -3,7 +3,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
-from stats import STAMP, format_clock, split_tags
+from stats import STAMP, format_clock, rename_dlc_tags, split_tags
 
 
 class Timer:
@@ -111,6 +111,12 @@ class Timers(QObject):
 
     def stop(self, timer):
         timer.stop()
+        self.changed.emit()
+
+    def rename_dlc(self, game, old, new):
+        for timer in self.items:
+            if timer.game == game:
+                timer.tags = rename_dlc_tags(timer.tags, old, new)
         self.changed.emit()
 
     def toggle(self):

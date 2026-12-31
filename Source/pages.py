@@ -33,6 +33,25 @@ def game_field(dialog, db, title, value=""):
     return field
 
 
+def tag_field(dialog, db, game, current=()):
+    """Tag picker that shows the DLCs of the game in the given field."""
+    dialog.body.addWidget(label("Tags", "muted"))
+    known = db.tags()
+    # Tags that were renamed or deleted in Settings stay on the entry until they are switched off here
+    tags = known + [t for t in current if t not in known]
+    picker = TagPicker(tags, current, db.dlcs(game.text().strip()), max_rows=6)
+
+    def show_dlcs(name):
+        dlcs = db.dlcs(name.strip())
+        if dlcs != picker.dlcs:
+            picker.fill(tags, picker.selected(), dlcs)
+            dialog.adjustSize()
+
+    game.textChanged.connect(show_dlcs)
+    dialog.body.addWidget(picker)
+    return picker
+
+
 class Page(QWidget):
     def __init__(self, window, title):
         super().__init__(objectName="page")
@@ -152,9 +171,7 @@ class DashboardPage(Page):
         dialog = GamerDialog(self.window_, "New timer")
         current = self.timers.current
         game = game_field(dialog, self.db, "Game name (optional)", current.game if current else "")
-        dialog.body.addWidget(label("Tags", "muted"))
-        tags = TagPicker(self.db.tags())
-        dialog.body.addWidget(tags)
+        tags = tag_field(dialog, self.db, game)
         dialog.add_button("Cancel", dialog.reject, "muted")
         dialog.add_button("Start", dialog.accept, "green", default=True)
         game.setFocus()
@@ -212,12 +229,7 @@ class HistoryPage(Page):
         entry_id, game, tags, start, end, total = entry or (None, "", "", time.strftime(stats.STAMP), "", "")
         dialog = GamerDialog(self.window_, "Edit entry" if entry else "Add entry", 520)
         game_input = game_field(dialog, self.db, "Game name (optional)", game)
-        dialog.body.addWidget(label("Tags", "muted"))
-        current = stats.split_tags(tags)
-        known = self.db.tags()
-        # Tags that were renamed or deleted in Settings stay on the entry until they are switched off here
-        picker = TagPicker(known + [t for t in current if t not in known], current)
-        dialog.body.addWidget(picker)
+        picker = tag_field(dialog, self.db, game_input, stats.split_tags(tags))
         start_input = dialog.add_field("Start time", start, "DD/MM/YYYY HH:MM:SS")
         end_input = dialog.add_field("End time", end, "DD/MM/YYYY HH:MM:SS")
         total_input = dialog.add_field("Total time (calculated, you can change it)", total, "HH:MM:SS")
@@ -267,6 +279,7 @@ class StatsPage(Page):
         for title, field in (("From", self.start), ("To", self.end), ("Game", self.game), ("Tag", self.tag)):
             row.addWidget(label(title, "muted"))
             row.addWidget(field, 1)
+        self.game.activated.connect(self.show_tags)
         for field in (self.start, self.end):
             field.returnPressed.connect(self.show_stats)
         row.addWidget(GlowButton("Apply", self.show_stats, "green"))
@@ -289,12 +302,21 @@ class StatsPage(Page):
         self.layout_.addWidget(self.table, 2)
 
     def refresh(self):
-        for box, values in ((self.game, self.db.games()), (self.tag, self.db.tags())):
-            keep = box.currentText()
-            box.clear()
-            box.addItems(["All", *values])
-            box.setCurrentIndex(max(0, box.findText(keep)))
+        self._fill(self.game, self.db.games())
+        self.show_tags()
         self.show_stats()
+
+    def show_tags(self):
+        dlcs = self.db.dlcs(self.game.currentText()) if self.game.currentIndex() > 0 else []
+        of_dlcs = [tag for name in dlcs for tag in stats.dlc_tags(name)]
+        self._fill(self.tag, dict.fromkeys(self.db.tags() + of_dlcs))
+
+    @staticmethod
+    def _fill(box, values):
+        keep = box.currentText()
+        box.clear()
+        box.addItems(["All", *values])
+        box.setCurrentIndex(max(0, box.findText(keep)))
 
     def show_stats(self):
         try:
@@ -510,7 +532,7 @@ class GamesPage(Page):
             self.window_.notify("Steam did not answer. Check your connection and try again.", "red")
             return
         known = {name.lower() for name in self.db.dlcs(game)}
-        new = [name for name in names if name.lower() not in known]
+        new = [name for name in dict.fromkeys(map(self.db.dlc_name, names)) if name.lower() not in known]
         if not new:
             self.window_.notify(f"All DLCs of {game} are already in the list." if names
                                 else f"Steam lists no DLCs for {game}.")
@@ -559,8 +581,14 @@ class GamesPage(Page):
     def edit(self):
         old = self.selected()
         if old and ask_name(self.window_, "Edit DLC", "DLC name",
-                            lambda name: self._save(self.db.rename_dlc, old, name), old):
+                            lambda name: self._rename(old, name), old):
             self.show_dlcs(self.picker.current())
+
+    def _rename(self, old, name):
+        error = self._save(self.db.rename_dlc, old, name)
+        if not error:
+            self.timers.rename_dlc(self.picker.current(), old, self.db.dlc_name(name))
+        return error
 
     def delete(self):
         name, game = self.selected(), self.picker.current()
@@ -649,6 +677,8 @@ class SettingsPage(Page):
     def _save_tag(self, action, *args):
         if "," in args[-1]:  # an entry stores its tags separated by commas
             return "A tag cannot contain a comma."
+        if stats.NUMBERED_DLC.fullmatch(args[-1]):
+            return "Add the DLC on the Games page. Its any% and 100% tags then appear by themselves."
         try:
             action(*args)
         except sqlite3.IntegrityError:

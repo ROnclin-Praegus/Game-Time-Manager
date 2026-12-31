@@ -6,6 +6,8 @@ import sys
 import time
 from datetime import datetime
 
+from stats import NUMBERED_DLC, dlc_tags, rename_dlc_tags, split_tags
+
 BASE_DIR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 DB_NAME = "Game Time.db"
 BACKUP_STAMP = "%Y-%m-%d %H:%M:%S"
@@ -40,6 +42,9 @@ class Database:
             for column in ("game_name", "tags"):
                 if column not in columns:
                     c.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
+            for number, name in c.execute("SELECT id, dlc_name FROM dlcs WHERE dlc_name LIKE '%,%'").fetchall():
+                c.execute("UPDATE OR REPLACE dlcs SET dlc_name = ? WHERE id = ?", (self.dlc_name(name), number))
+        self._name_numbered_dlcs()
 
     def close(self):
         self.conn.close()
@@ -58,6 +63,7 @@ class Database:
                           "COALESCE(end_time, ''), COALESCE(total_time, '') FROM history ORDER BY id DESC LIMIT ?", limit)
 
     def add_entry(self, game, tags, start, end, total):
+        tags = self.name_dlc_tags(game, tags)
         self._write("INSERT INTO history (game_name, tags, start_time, end_time, total_time) VALUES (?, ?, ?, ?, ?)",
                     game, tags, start, end, total)
 
@@ -65,10 +71,10 @@ class Database:
         """Add sessions (id, game, tags, start, end, total) whose id is new. Returns how many were."""
         new = 0
         with self.conn as c:
-            for number, *entry in rows:
+            for number, game, tags, *times in rows:
                 if c.execute("INSERT OR IGNORE INTO received VALUES (?)", (number,)).rowcount:
                     c.execute("INSERT INTO history (game_name, tags, start_time, end_time, total_time) "
-                              "VALUES (?, ?, ?, ?, ?)", entry)
+                              "VALUES (?, ?, ?, ?, ?)", (game, self.name_dlc_tags(game, tags), *times))
                     new += 1
         return new
 
@@ -129,7 +135,9 @@ class Database:
 
     # --- Tags; add and rename raise sqlite3.IntegrityError on a duplicate ---
     def tags(self):
-        return [r[0] for r in self._rows("SELECT tag_name FROM tags ORDER BY tag_name")]
+        """The general tags; those of a DLC follow from the DLC list of its game."""
+        names = (r[0] for r in self._rows("SELECT tag_name FROM tags ORDER BY tag_name"))
+        return [name for name in names if not NUMBERED_DLC.fullmatch(name)]
 
     def add_tag(self, name):
         self._write("INSERT INTO tags (tag_name) VALUES (?)", name)
@@ -140,15 +148,56 @@ class Database:
     def delete_tag(self, name):
         self._write("DELETE FROM tags WHERE tag_name = ?", name)
 
-    # --- DLCs; the id gives the order ---
+    # --- DLCs; the id gives the order. Sessions refer to a DLC by name, in the tags of stats.dlc_tags ---
+    @staticmethod
+    def dlc_name(text):
+        """Without commas, because those separate the tags of a session."""
+        return " ".join(text.replace(",", " ").split())
+
+    def name_dlc_tags(self, game, tags):
+        """Replace the older 'DLC 2 - any%' by the name of the second DLC of the game, if there is one."""
+        dlcs, named = self.dlcs(game), []
+        for tag in split_tags(tags):
+            match = NUMBERED_DLC.fullmatch(tag)
+            if match and f"DLC {match[1]}" not in dlcs and 1 <= int(match[1]) <= len(dlcs):
+                tag = f"{dlcs[int(match[1]) - 1]} - {match[2].lower()}"
+            named.append(tag)
+        return ", ".join(dict.fromkeys(named))
+
+    def _name_numbered_dlcs(self):
+        """Do that for all sessions. The first time, a copy of the database is kept next to it."""
+        changes = []
+        for number, game, tags in self._rows("SELECT id, game_name, tags FROM history WHERE tags LIKE '%DLC %'"):
+            if any(NUMBERED_DLC.fullmatch(tag) for tag in split_tags(tags)):
+                named = self.name_dlc_tags(game, tags)
+                if named != tags:
+                    changes.append((named, number))
+        if not changes:
+            return
+        copy = os.path.join(os.path.dirname(self.path), "Game Time before DLC names.db")
+        try:
+            if not os.path.exists(copy):
+                shutil.copy2(self.path, copy)
+        except OSError:
+            return  # no copy, no change; the next start tries again
+        with self.conn as c:
+            c.executemany("UPDATE history SET tags = ? WHERE id = ?", changes)
+
     def dlcs(self, game):
         return [r[0] for r in self._rows("SELECT dlc_name FROM dlcs WHERE game_name = ? ORDER BY id", game)]
 
     def add_dlc(self, game, name):
-        self._write("INSERT INTO dlcs (game_name, dlc_name) VALUES (?, ?)", game, name)
+        self._write("INSERT INTO dlcs (game_name, dlc_name) VALUES (?, ?)", game, self.dlc_name(name))
+        self._name_numbered_dlcs()  # sessions may have waited for the name of this number
 
     def rename_dlc(self, game, old, new):
-        self._write("UPDATE dlcs SET dlc_name = ? WHERE game_name = ? AND dlc_name = ?", new, game, old)
+        """The sessions of the DLC follow."""
+        new = self.dlc_name(new)
+        with self.conn as c:
+            c.execute("UPDATE dlcs SET dlc_name = ? WHERE game_name = ? AND dlc_name = ?", (new, game, old))
+            for number, tags in c.execute("SELECT id, tags FROM history WHERE game_name = ?", (game,)).fetchall():
+                if set(split_tags(tags)) & set(dlc_tags(old)):
+                    c.execute("UPDATE history SET tags = ? WHERE id = ?", (rename_dlc_tags(tags, old, new), number))
 
     def delete_dlc(self, game, name):
         self._write("DELETE FROM dlcs WHERE game_name = ? AND dlc_name = ?", game, name)

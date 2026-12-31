@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from stats import format_clock, format_short
+from stats import dlc_tags, format_clock, format_short
 from theme import C, CHART, FONT, ICONS, MONO
 
 
@@ -383,30 +383,48 @@ class GamePicker(QFrame):
 
 
 class TagPicker(QScrollArea):
-    """Tags as buttons that switch on and off."""
+    """Tags as buttons that switch on and off, and a row with any% and 100% for each DLC."""
 
-    def __init__(self, tags, selected=(), max_rows=4):
+    def __init__(self, tags, selected=(), dlcs=(), max_rows=4):
         super().__init__()
+        self.setWidgetResizable(True)
+        self.max_rows = max_rows
+        self.fill(tags, selected, dlcs)
+
+    def fill(self, tags, selected=(), dlcs=()):
+        self.dlcs, self.buttons = list(dlcs), []
+        of_dlcs = {tag for name in dlcs for tag in dlc_tags(name)}
+        tags = [tag for tag in tags if tag not in of_dlcs]
         longest = max(map(len, tags), default=0)
         columns = 3 if longest < 18 else 2 if longest < 30 else 1
-        self.setWidgetResizable(True)
         inner = QWidget(objectName="scrolled")
-        grid = QGridLayout(inner)
-        grid.setContentsMargins(0, 0, 8, 0)
-        self.buttons = []
+        box = QVBoxLayout(inner)
+        box.setContentsMargins(0, 0, 8, 0)
+        grid = QGridLayout()
         for i, tag in enumerate(tags):
-            button = QPushButton(tag.replace("&", "&&"), checkable=True, checked=tag in selected)
-            button.setProperty("chip", True)
-            button.setAutoDefault(False)
-            button.tag = tag
-            self.buttons.append(button)
-            grid.addWidget(button, i // columns, i % columns)
-        if not tags:
+            grid.addWidget(self._button(tag, tag, selected), i // columns, i % columns)
+        if not tags and not dlcs:
             grid.addWidget(label("No tags yet. Add them in Settings.", "muted"), 0, 0)
-        grid.setRowStretch(grid.rowCount(), 1)
+        box.addLayout(grid)
+        for name in dlcs:
+            row = QHBoxLayout()
+            row.addWidget(label(name, wrap=True), 1)
+            for tag, text in zip(dlc_tags(name), ("any%", "100%")):
+                row.addWidget(self._button(tag, text, selected))
+            box.addLayout(row)
+        box.addStretch()
         self.setWidget(inner)
-        rows = max(1, math.ceil(len(tags) / columns))
-        self.setFixedHeight(min(rows, max_rows) * 42)
+        rows = max(1, math.ceil(len(tags) / columns) + len(dlcs))
+        self.setFixedHeight(min(rows, self.max_rows) * 42)
+
+    def _button(self, tag, text, selected):
+        button = QPushButton(text.replace("&", "&&"), checkable=True, checked=tag in selected)
+        button.setProperty("chip", True)
+        button.setAutoDefault(False)
+        button.setAccessibleName(tag)
+        button.tag = tag
+        self.buttons.append(button)
+        return button
 
     def selected(self):
         return [b.tag for b in self.buttons if b.isChecked()]

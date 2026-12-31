@@ -19,8 +19,8 @@ Game Time Manager is a lightweight, local desktop application built in Python de
 * **Persistent History Log:** All finished sessions are automatically saved to a local SQLite database (`Game Time.db`) and displayed in a neat table within the app.
 * **Manual Entry Management:** Forgot to start the timer? You can manually add past sessions, or edit existing ones. The app will automatically calculate the total time between your start and end dates.
 * **Statistics:** See your total time and ring charts per game and per tag, filtered by date, game or tag.
-* **Games & DLC:** Keep an ordered list of DLC names for each game. For a game that Steam detection has seen, **Get from Steam** lists its DLCs so you can add their names with a click.
-* **Timeline Report:** See when you started, finished and 100%'d a game and its DLCs. The report reads the tags `Base game - any%`, `Base game - 100%`, `DLC 1 - any%`, `DLC 1 - 100%` and so on, so create those tags in Settings first.
+* **Games & DLC:** Keep an ordered list of DLC names for each game. For a game that Steam detection has seen, **Get from Steam** lists its DLCs so you can add their names with a click. Wherever you pick tags, the DLCs of that game each get an **any%** and a **100%** button. Sessions are tied to the DLC's name, so you can change the order freely, and renaming a DLC also updates its sessions. Older sessions tagged `DLC 1 - any%` and so on are changed to the DLC's name; the first time, the app keeps a copy of the database as `Game Time before DLC names.db`.
+* **Timeline Report:** See when you started, finished and 100%'d a game and its DLCs. For the base game it reads the tags `Base game - any%` and `Base game - 100%`, so create those in Settings first. For DLCs it uses their own any% and 100% tags.
 * **Backups:** Back up the database daily, weekly, monthly or by hand, choose how many backups to keep, and restore one from Settings.
 * **Neon Gamer Look:** One window with a side menu, a glowing timer and animated charts, in Dark, Light or System mode.
 * **Dashboard:** See the running timer, your playtime for today, the last 7 days and all time, and your latest sessions at a glance.
@@ -68,7 +68,7 @@ To start the timer immediately:
 GameTimeManager start "game name" "Tag1, Tag2"
 ```
 
-Only tags that already exist in Settings are used; other tags are ignored.
+Only tags that already exist in Settings, and those of the game's DLCs such as `Nightreign - any%`, are used; other tags are ignored.
 
 Starting the same game with other tags adds a timer next to the open one. Starting another game saves the open timers first.
 
@@ -82,7 +82,7 @@ Off by default. While **Receive sessions from the phone app** is on and the app 
 
 Every request needs the header `Authorization: Bearer <key>`.
 * `GET /api/status` answers `{"status": "ok"}`.
-* `GET /api/library` answers `{"games": [{"name": "Hades", "dlcs": ["..."]}], "tags": ["Solo"]}` with all games, their DLCs in your order, and all tags. It is always the full list, so the phone can replace its own.
+* `GET /api/library` answers `{"games": [{"name": "Hades", "dlcs": ["..."]}], "tags": ["Solo"]}` with all games, their DLCs in your order, and the general tags. A session of a DLC is tagged `<DLC name> - any%` or `<DLC name> - 100%`. It is always the full list, so the phone can replace its own.
 * `POST /api/time-entries` takes a JSON array of sessions and answers `{"saved": ["<id>", ...]}` with every session that is stored. A session that is sent again is not stored twice. A session that is not valid is left out of the answer. A request can be up to 1 MB.
 
 ```json
