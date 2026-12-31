@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, 
                                QStackedWidget, QVBoxLayout, QWidget)
 
 import theme
+from api import PhoneApi
 from pages import DashboardPage, GamesPage, HistoryPage, ReportPage, SettingsPage, StatsPage
 from stats import format_clock, split_tags
 from steam import SteamWatcher
@@ -29,6 +30,7 @@ class MainWindow(QMainWindow):
         self.db = db
         self.timers = Timers(db, self)
         self.steam = SteamWatcher(db, self)
+        self.api = PhoneApi(db, self)
         self.pre_game = None
         self.slide = None
         self.in_tray = self.quitting = False
@@ -69,6 +71,7 @@ class MainWindow(QMainWindow):
         self.mini_timer = QTimer(self, interval=250, timeout=self._show_mini)
         self.steam.started.connect(self._on_steam_started)
         self.steam.closed.connect(self._on_steam_closed)
+        self.api.received.connect(self._on_received)
         QApplication.styleHints().colorSchemeChanged.connect(self._on_system_theme)
 
         self.server = QTcpServer(self)
@@ -76,6 +79,7 @@ class MainWindow(QMainWindow):
         self.server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), port)
         self.tray.show()
         self.set_hotkeys()
+        self.set_api()
         recovered = self.timers.recover()
         if recovered:
             self.notify(f"The app was not closed normally. Recovered {recovered} open timer(s), now paused.", "green")
@@ -274,6 +278,20 @@ class MainWindow(QMainWindow):
         if (self.db.setting("steam_auto_stop", "1") != "0"
                 and self.timers.save(t for t in self.timers.items if t.steam_appid is not None)):
             self.notify("Steam: game closed, session saved!", "green")
+
+    # --- Sessions from the phone ---
+    def set_api(self):
+        """Start or stop the API as set in Settings. Returns False when it cannot start."""
+        if self.db.setting("api_enabled") != "1":
+            self.api.stop()
+        elif not self.api.start():
+            self.notify("The phone app cannot connect: another program uses port 8080.", "red")
+            return False
+        return True
+
+    def _on_received(self, count):
+        self.refresh()
+        self.notify(f"Received {count} session(s) from the phone!", "green")
 
     # --- Commands from another GameTimeManager process ---
     def _on_connection(self):

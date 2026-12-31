@@ -11,6 +11,7 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QApplication, QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QKeySequenceEdit,
                                QLineEdit, QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
+import api
 import hltb
 import stats
 from database import BASE_DIR
@@ -602,7 +603,8 @@ class SettingsPage(Page):
         grid.addWidget(self._backup_card(), 0, 1)
         grid.addWidget(self._steam_card(), 1, 0)
         grid.addWidget(self._tray_card(), 1, 1)
-        grid.addWidget(self._appearance_card(), 2, 0, 1, 2)
+        grid.addWidget(self._phone_card(), 2, 0)
+        grid.addWidget(self._appearance_card(), 2, 1)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         area.setWidget(inner)
@@ -617,7 +619,8 @@ class SettingsPage(Page):
         self.last_backup.setText(f"Last successful backup: {self.db.setting('last_backup', 'Never')}")
         for switch, on in ((self.detect, self.db.setting("steam_detection") == "1"),
                            (self.auto_stop, self.db.setting("steam_auto_stop", "1") != "0"),
-                           (self.to_tray, self.db.setting("close_to_tray") == "1")):
+                           (self.to_tray, self.db.setting("close_to_tray") == "1"),
+                           (self.phone, self.db.setting("api_enabled") == "1")):
             switch.blockSignals(True)
             switch.setChecked(on)
             switch.blockSignals(False)
@@ -625,6 +628,7 @@ class SettingsPage(Page):
         self.theme.setCurrentText(self.db.setting("theme", "Dark"))
         for name, field in self.keys.items():
             field.setKeySequence(QKeySequence(self.window_.hotkey(name)))
+        self.show_phone()
         self.show_steam_status()
 
     # --- Tags ---
@@ -732,6 +736,7 @@ class SettingsPage(Page):
         self.window_.timers.store()  # the backup brought its own open timers
         self.window_.apply_theme()
         self.window_.set_hotkeys()
+        self.window_.set_api()
         self.window_.refresh()
 
     # --- Steam ---
@@ -784,6 +789,34 @@ class SettingsPage(Page):
             self.db.set_setting(name, keys)
             if self.window_.set_hotkeys():
                 self.window_.notify("Hotkey saved!", "green")
+
+    # --- Phone ---
+    def _phone_card(self):
+        frame, box = card()
+        box.addWidget(label("Phone app", "heading"))
+        self.phone = Switch("Receive sessions from the phone app", False, self.switch_phone)
+        box.addWidget(self.phone)
+        box.addWidget(label("Fill these in on the phone. Both must be on the same home network, and this app must be "
+                            "open.", "muted", wrap=True))
+        self.api_address, self.api_key = QLineEdit(readOnly=True), QLineEdit(readOnly=True)
+        for title, field in (("Address", self.api_address), ("Key", self.api_key)):
+            field.setAccessibleName(f"Phone app: {title.lower()}")
+            box.addWidget(label(title, "muted"))
+            box.addWidget(field)
+        box.addStretch()
+        return frame
+
+    def switch_phone(self, on):
+        self.db.set_setting("api_enabled", "1" if on else "0")
+        if self.window_.set_api():
+            self.window_.notify("The phone app can now send sessions." if on else "The phone app is switched off.")
+        self.show_phone()
+
+    def show_phone(self):
+        on = self.window_.api.server.isListening()
+        address = api.local_address() if on else None
+        self.api_address.setText(f"http://{address}:{api.PORT}" if address else "No network found" if on else "")
+        self.api_key.setText(self.db.setting("api_key", "") if on else "")
 
     # --- Appearance ---
     def _appearance_card(self):

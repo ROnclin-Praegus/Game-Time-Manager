@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import api
 import hltb
 import stats
 import steam
@@ -127,6 +128,39 @@ class CoreTest(unittest.TestCase):
         self.assertIn("DLC 1 (First):", report)
         self.assertIn("DLC 2 (DLC 2 - name missing):", report)
         self.assertTrue(report.endswith("Total time:\nany%: 01:00:00.00\n100%: 02:00:00.00\n"))
+
+    def test_sessions_from_the_phone(self):
+        phone = api.PhoneApi(self.db)
+        self.db.set_setting("api_key", "K")
+        first = {"id": "7d444840-9dc0-11d1-b245-5ffdce74fad2", "game_name": " Hades ", "tags": "Solo,DLC 1",
+                 "start_time": "31/12/2026 23:30:00", "end_time": "01/01/2027 01:00:00", "total_time": "01:15:00.50"}
+        second = {**first, "id": "7D444840-9DC0-11D1-B245-5FFDCE74FAD3", "tags": ""}
+
+        def post(body, key="Bearer K"):
+            return phone.answer("POST", "/api/time-entries", key, json.dumps(body).encode())
+
+        self.assertEqual(post([first]), (200, {"saved": [first["id"]]}))
+        self.assertEqual(post([first, second, second]), (200, {"saved": [first["id"], second["id"], second["id"]]}))
+        self.assertEqual([row[1:] for row in self.db.history()], [
+            ("Hades", tags, "31/12/2026 23:30:00", "01/01/2027 01:00:00", "01:15:00.50")
+            for tags in ("", "Solo, DLC 1")])
+        self.db.delete_entry(self.db.history()[0][0])
+        post([second])  # sent again after it was deleted here
+        self.assertEqual(len(self.db.history()), 1)
+
+        third = {**first, "id": "7d444840-9dc0-11d1-b245-5ffdce74fad4"}
+        for wrong in ({"id": "x"}, {"start_time": "2026-12-31"}, {"total_time": "9" * 400}, {"tags": None},
+                      {"game_name": "\ud83d"}, {"game_name": "x" * 501}):
+            self.assertEqual(post([{**third, **wrong}, "text", None]), (200, {"saved": []}))
+        self.assertEqual(post({"id": 1})[0], 400)
+        self.assertEqual(phone.answer("POST", "/api/time-entries", "Bearer K", b"[" * 100000)[0], 400)
+        for key in ("", "K", "Bearer k", "Bearer é"):
+            self.assertEqual(post([third], key)[0], 401)
+        self.assertEqual(phone.answer("GET", "/api/status", "Bearer K", b""), (200, {"status": "ok"}))
+        self.assertEqual(phone.answer("GET", "/api/other", "Bearer K", b"")[0], 404)
+        self.db.set_setting("api_key", "")
+        self.assertEqual(post([third], "Bearer ")[0], 401)
+        self.assertEqual(len(self.db.history()), 1)
 
     def test_hours_from_hltb(self):
         self.assertEqual(hltb.game_id("https://howlongtobeat.com/game/62941?x=1"), "62941")

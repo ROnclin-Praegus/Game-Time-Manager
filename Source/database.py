@@ -33,6 +33,8 @@ class Database:
             # Backlog status, and hours to beat for the story, story plus extras and everything
             c.execute("CREATE TABLE IF NOT EXISTS games (name TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT '', "
                       "main REAL, extra REAL, full REAL)")
+            # Sessions that came from the phone, so one that is sent again is not stored twice
+            c.execute("CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY)")
             # Databases from the first releases miss these columns
             columns = [row[1] for row in c.execute("PRAGMA table_info(history)")]
             for column in ("game_name", "tags"):
@@ -58,6 +60,17 @@ class Database:
     def add_entry(self, game, tags, start, end, total):
         self._write("INSERT INTO history (game_name, tags, start_time, end_time, total_time) VALUES (?, ?, ?, ?, ?)",
                     game, tags, start, end, total)
+
+    def receive(self, rows):
+        """Add sessions (id, game, tags, start, end, total) whose id is new. Returns how many were."""
+        new = 0
+        with self.conn as c:
+            for number, *entry in rows:
+                if c.execute("INSERT OR IGNORE INTO received VALUES (?)", (number,)).rowcount:
+                    c.execute("INSERT INTO history (game_name, tags, start_time, end_time, total_time) "
+                              "VALUES (?, ?, ?, ?, ?)", entry)
+                    new += 1
+        return new
 
     def update_entry(self, entry_id, game, tags, start, end, total):
         self._write("UPDATE history SET game_name=?, tags=?, start_time=?, end_time=?, total_time=? WHERE id=?",

@@ -26,6 +26,7 @@ Game Time Manager is a lightweight, local desktop application built in Python de
 * **Dashboard:** See the running timer, your playtime for today, the last 7 days and all time, and your latest sessions at a glance.
 * **Export Functionality:** Export your entire gaming history to a clean, readable text file (`Game_Time_Export.txt`) with a single click.
 * **Command Line Interface (CLI) Support:** Control your timer without opening the window! You can start and stop the tracker via terminal commands.
+* **Phone Sessions:** Receive sessions from the Android companion app over your home network. Switch it on in Settings under **Phone app** and fill in the address and key shown there on the phone.
 * **Pizza Button:** A very important, dedicated button to send a Pizza Hawaii to Nicolaï.
 
 ## Requirements
@@ -74,6 +75,17 @@ Starting the same game with other tags adds a timer next to the open one. Starti
 To stop and save all open timers:
 ```bash
 GameTimeManager stop
+```
+
+### 5. Phone API
+Off by default. While **Receive sessions from the phone app** is on and the app is open (or in the tray), it listens on port 8080. Windows may ask once whether to allow this; allow it on private networks only. The connection is not encrypted, so use it on your own network and do not open the port on your router.
+
+Every request needs the header `Authorization: Bearer <key>`.
+* `GET /api/status` answers `{"status": "ok"}`.
+* `POST /api/time-entries` takes a JSON array of sessions and answers `{"saved": ["<id>", ...]}` with every session that is stored. A session that is sent again is not stored twice. A session that is not valid is left out of the answer. A request can be up to 1 MB.
+
+```json
+[{"id": "<UUID>", "game_name": "Hades", "tags": "Solo, Co-op", "start_time": "31/12/2026 20:00:00", "end_time": "31/12/2026 21:30:00", "total_time": "01:15:00.00"}]
 ```
 
 ## Disclaimer
