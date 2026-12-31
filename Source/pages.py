@@ -318,9 +318,14 @@ class GamesPage(Page):
         self.picker.picked.connect(self.show_dlcs)
         row.addWidget(self.picker)
         frame, box = card()
-        self.title = label("", "heading")
+        self.title = label("", "heading", wrap=True)
         self.list = QListWidget()
-        box.addWidget(self.title)
+        self.find = GlowButton("Get from Steam", self.find_dlcs)
+        self.window_.steam.dlcs_found.connect(self.pick_dlcs)
+        top = QHBoxLayout()
+        top.addWidget(self.title, 1)
+        top.addWidget(self.find)
+        box.addLayout(top)
         box.addWidget(self.list, 1)
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
@@ -341,6 +346,45 @@ class GamesPage(Page):
         self.title.setText(f"DLCs for {game}" if game else "No games in your history yet")
         self.list.clear()
         self.list.addItems(self.db.dlcs(game))
+
+    def find_dlcs(self):
+        game = self.picker.current()
+        appid = self.db.steam_appid(game)
+        if appid is None:
+            inform(self.window_, "No Steam ID yet", f"The Steam ID of '{game}' is not known yet.\n\nTurn on Steam "
+                                                    "detection in Settings and start the game once from Steam. The ID "
+                                                    "is then saved." if game else "Track a game first.")
+            return
+        self.find.setEnabled(False)
+        self.find.setText("Searching...")
+        self.window_.steam.find_dlcs(game, appid)
+
+    def pick_dlcs(self, game, names):
+        self.find.setEnabled(True)
+        self.find.setText("Get from Steam")
+        if self.window_.stack.currentWidget() is not self or game != self.picker.current():
+            return  # the user went on to something else
+        if names is None:
+            self.window_.notify("Steam did not answer. Check your connection and try again.", "red")
+            return
+        known = {name.lower() for name in self.db.dlcs(game)}
+        new = [name for name in names if name.lower() not in known]
+        if not new:
+            self.window_.notify(f"All DLCs of {game} are already in the list." if names
+                                else f"Steam lists no DLCs for {game}.")
+            return
+        dialog = GamerDialog(self.window_, "DLCs on Steam", 640)
+        dialog.body.addWidget(label(f"Choose the DLCs of {game} to add, oldest first. Steam also lists soundtracks "
+                                    "and bundles.", "muted", wrap=True))
+        picker = TagPicker(new, max_rows=8)
+        dialog.body.addWidget(picker)
+        dialog.add_button("Cancel", dialog.reject, "muted")
+        dialog.add_button("Add selected", dialog.accept, "green", default=True)
+        if dialog.exec() == QDialog.DialogCode.Accepted and picker.selected():
+            for name in picker.selected():
+                self.db.add_dlc(game, name)
+            self.show_dlcs(game)
+            self.window_.notify(f"{len(picker.selected())} DLC(s) added!", "green")
 
     def selected(self):
         item = self.list.currentItem()

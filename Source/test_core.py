@@ -3,8 +3,10 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 import stats
+import steam
 from database import Database
 from tracker import Timers
 
@@ -77,6 +79,17 @@ class CoreTest(unittest.TestCase):
         self.assertIn("DLC 1 (First):", report)
         self.assertIn("DLC 2 (DLC 2 - name missing):", report)
         self.assertTrue(report.endswith("Total time:\nany%: 01:00:00.00\n100%: 02:00:00.00\n"))
+
+    def test_dlcs_from_steam(self):
+        self.db.save_steam_name(7, "ELDEN RING")
+        self.assertEqual(self.db.steam_appid("Elden Ring"), 7)
+        self.assertIsNone(self.db.steam_appid("Other"))
+        dlc = [{"name": "Later", "release_date": {"steam": None}}, {"name": "Second", "release_date": {"steam": "20"}},
+               {"name": "First ", "release_date": {"steam": "10"}}, {"name": "Second", "release_date": {"steam": "30"}}]
+        for answer, expected in (({"status": 1, "dlc": dlc}, ["First", "Second", "Later"]), ({"status": 1}, []),
+                                 ({"status": 2}, None), ([], None)):
+            with mock.patch("steam._store", return_value=answer):
+                self.assertEqual(steam.store_dlcs(7), expected)
 
     def test_backup_rotation_and_restore(self):
         backups = os.path.join(self.folder, "backups")

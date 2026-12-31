@@ -15,7 +15,7 @@ Game Time Manager is a lightweight, local desktop application built in Python de
 * **Persistent History Log:** All finished sessions are automatically saved to a local SQLite database (`Game Time.db`) and displayed in a neat table within the app.
 * **Manual Entry Management:** Forgot to start the timer? You can manually add past sessions, or edit existing ones. The app will automatically calculate the total time between your start and end dates.
 * **Statistics:** See your total time and ring charts per game and per tag, filtered by date, game or tag.
-* **Games & DLC:** Keep an ordered list of DLC names for each game.
+* **Games & DLC:** Keep an ordered list of DLC names for each game. For a game that Steam detection has seen, **Get from Steam** lists its DLCs so you can add their names with a click.
 * **Timeline Report:** See when you started, finished and 100%'d a game and its DLCs. The report reads the tags `Base game - any%`, `Base game - 100%`, `DLC 1 - any%`, `DLC 1 - 100%` and so on, so create those tags in Settings first.
 * **Backups:** Back up the database daily, weekly, monthly or by hand, choose how many backups to keep, and restore one from Settings.
 * **Neon Gamer Look:** One window with a side menu, a glowing timer and animated charts, in Dark, Light or System mode.

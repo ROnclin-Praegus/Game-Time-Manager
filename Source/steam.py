@@ -58,15 +58,32 @@ def local_name(appid):
     return None
 
 
+def _store(path):
+    request = urllib.request.Request(f"https://store.steampowered.com/api/{path}",
+                                     headers={"User-Agent": "GameTimeManager/2.0"})
+    with urllib.request.urlopen(request, timeout=4) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
 def store_name(appid):
     """Name from the Steam store, or None. Blocks for up to 4 seconds."""
-    request = urllib.request.Request(f"https://store.steampowered.com/api/appdetails?appids={appid}",
-                                     headers={"User-Agent": "GameTimeManager/2.0"})
     try:
-        with urllib.request.urlopen(request, timeout=4) as response:
-            entry = json.loads(response.read().decode("utf-8")).get(str(appid), {})
-            return entry["data"]["name"].strip() if entry.get("success") else None
+        entry = _store(f"appdetails?appids={appid}").get(str(appid), {})
+        return entry["data"]["name"].strip() if entry.get("success") else None
     except Exception:  # offline, blocked or an unexpected answer: the caller has a fallback name
+        return None
+
+
+def store_dlcs(appid):
+    """DLC names from the Steam store, oldest first and unreleased last. None when Steam gives no answer."""
+    try:
+        answer = _store(f"dlcforapp/?appid={appid}")
+        if answer["status"] != 1:
+            return None
+        dlcs = sorted(answer.get("dlc", []),
+                      key=lambda d: int((d.get("release_date") or {}).get("steam") or 0) or float("inf"))
+        return list(dict.fromkeys(d["name"].strip() for d in dlcs if d["name"].strip()))
+    except Exception:  # offline, blocked or an unexpected answer
         return None
 
 
@@ -74,6 +91,7 @@ class SteamWatcher(QObject):
     started = Signal(int, str)
     closed = Signal()
     name_found = Signal(int, str)
+    dlcs_found = Signal(str, object)  # game, list of names or None
 
     def __init__(self, db, parent=None):
         super().__init__(parent)
@@ -109,15 +127,22 @@ class SteamWatcher(QObject):
             return name
         if appid not in self.lookups:
             self.lookups.add(appid)
-            threading.Thread(target=self._look_up, args=(appid,), daemon=True).start()
+            self._in_background(self.name_found, appid, lambda: store_name(appid) or f"Steam Game ({appid})")
         return None
 
-    def _look_up(self, appid):
-        name = store_name(appid) or f"Steam Game ({appid})"
-        try:
-            self.name_found.emit(appid, name)
-        except RuntimeError:  # the app closed during the lookup
-            pass
+    def find_dlcs(self, game, appid):
+        """Ask the store; dlcs_found follows."""
+        self._in_background(self.dlcs_found, game, lambda: store_dlcs(appid))
+
+    @staticmethod
+    def _in_background(signal, key, look_up):
+        def work():
+            result = look_up()
+            try:
+                signal.emit(key, result)
+            except RuntimeError:  # the app closed during the lookup
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     def _on_name_found(self, appid, name):
         self.lookups.discard(appid)

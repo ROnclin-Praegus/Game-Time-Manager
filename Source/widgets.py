@@ -383,7 +383,7 @@ class GamePicker(QFrame):
 class TagPicker(QScrollArea):
     """Tags as buttons that switch on and off."""
 
-    def __init__(self, tags, selected=()):
+    def __init__(self, tags, selected=(), max_rows=4):
         super().__init__()
         longest = max(map(len, tags), default=0)
         columns = 3 if longest < 18 else 2 if longest < 30 else 1
@@ -404,10 +404,13 @@ class TagPicker(QScrollArea):
         grid.setRowStretch(grid.rowCount(), 1)
         self.setWidget(inner)
         rows = max(1, math.ceil(len(tags) / columns))
-        self.setFixedHeight(min(rows, 4) * 42)
+        self.setFixedHeight(min(rows, max_rows) * 42)
+
+    def selected(self):
+        return [b.tag for b in self.buttons if b.isChecked()]
 
     def text(self):
-        return ", ".join(b.tag for b in self.buttons if b.isChecked())
+        return ", ".join(self.selected())
 
 
 class GamerDialog(QDialog):

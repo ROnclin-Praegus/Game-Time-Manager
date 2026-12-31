@@ -117,9 +117,13 @@ class Database:
     def set_setting(self, key, value):
         self._write("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, value)
 
-    # --- Steam name cache ---
+    # --- Steam IDs and names, saved when a game is detected ---
     def steam_name(self, appid):
         rows = self._rows("SELECT game_name FROM steam_cache WHERE appid = ?", appid)
+        return rows[0][0] if rows else None
+
+    def steam_appid(self, game):
+        rows = self._rows("SELECT appid FROM steam_cache WHERE game_name = ? COLLATE NOCASE", game)
         return rows[0][0] if rows else None
 
     def save_steam_name(self, appid, name):
