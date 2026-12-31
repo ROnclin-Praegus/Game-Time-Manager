@@ -218,6 +218,18 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Game Time Manager user files
-Game Time.db
+Game Time*.db
 Game_Time_Export.txt
 
+*.db
+
+# Android app: builds, local settings and signing keys
+*.apk
+!/Game-Time-Manager-Companion-App/GameTimeManager-Companion.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+local.properties
+.gradle/
+.kotlin/
