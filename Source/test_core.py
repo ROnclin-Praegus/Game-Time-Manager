@@ -3,7 +3,6 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime
 from unittest import mock
 
 import stats
@@ -97,13 +96,12 @@ class CoreTest(unittest.TestCase):
         self.db.set_status("Planned", "")
         self.assertEqual(self.db.all_games(), ["Played"])
 
-    def test_hours_and_week(self):
+    def test_hours(self):
         for text, hours in (("12½", 12.5), ("12,5 h", 12.5), ("60 Hours", 60), ("½", 0.5), (" ", None)):
             self.assertEqual(stats.parse_hours(text), hours)
         for bad in ("-1", "abc", "1.2.3", "nan"):
             with self.assertRaises(ValueError):
                 stats.parse_hours(bad)
-        self.assertEqual(stats.week_start(datetime(2027, 1, 3, 23, 59)), datetime(2026, 12, 28))
 
     def test_hotkeys(self):
         self.assertEqual(windows_keys("Ctrl+Shift+F9"), (6, 0x78))

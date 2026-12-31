@@ -1,6 +1,6 @@
 """Time parsing, filtering, totals and the timeline report. No database or window code."""
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 
 STAMP = "%d/%m/%Y %H:%M:%S"
 
@@ -26,10 +26,6 @@ def format_clock(seconds):
 def format_short(seconds):
     seconds = int(seconds)
     return f"{seconds // 3600}h {seconds // 60 % 60}m {seconds % 60}s"
-
-
-def week_start(now):
-    return (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def parse_hours(text):

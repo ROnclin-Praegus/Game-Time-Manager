@@ -73,9 +73,6 @@ QMenu::item:checked { color: $green; }
 QMenu::separator { height: 1px; background: $line; margin: 5px 8px; }
 #toast { background: $panel; border: 2px solid $green; border-radius: 6px; padding: 12px 18px; font-size: 16px;
     font-weight: 700; }
-QProgressBar { background: $field; border: 1px solid $line; border-radius: 4px; }
-QProgressBar::chunk { background: $cyan; border-radius: 3px; }
-QProgressBar[over="true"]::chunk { background: $red; }
 QToolTip { background: $panel; color: $text; border: 1px solid $cyan; }
 """)
 BUTTON = Template("""

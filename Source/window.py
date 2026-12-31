@@ -2,7 +2,6 @@
 import json
 import sqlite3
 import webbrowser
-from datetime import datetime
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
 from PySide6.QtNetwork import QHostAddress, QTcpServer
@@ -11,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, 
 
 import theme
 from pages import DashboardPage, GamesPage, HistoryPage, ReportPage, SettingsPage, StatsPage
-from stats import filter_history, format_clock, split_tags, total_seconds, week_start
+from stats import format_clock, split_tags
 from steam import SteamWatcher
 from tracker import Timers
 from tray import Hotkeys, Toast, Tray
@@ -178,25 +177,6 @@ class MainWindow(QMainWindow):
     def _on_minute(self):
         if self.timers.running:
             self.timers.store()
-            self.check_goal()
-
-    # --- Weekly goal ---
-    def weekly_goal(self):
-        """(kind, goal in seconds, played seconds this week); kind is none, target or limit."""
-        rows = filter_history(self.db.history(), week_start(datetime.now()))
-        played = total_seconds(rows) + sum(t.elapsed for t in self.timers.items)
-        return self.db.setting("goal_kind", "none"), float(self.db.setting("goal_hours", "10")) * 3600, played
-
-    def check_goal(self):
-        """Say once a week that the target or limit is reached."""
-        self.pages[0].show_goal()
-        kind, goal, played = self.weekly_goal()
-        week = week_start(datetime.now()).strftime("%Y-%m-%d")
-        if kind != "none" and played >= goal and self.db.setting("goal_told") != week:
-            self.db.set_setting("goal_told", week)
-            text = f"Weekly {kind} of {goal / 3600:g} hours reached!"
-            self.notify(text, "red" if kind == "limit" else "green")
-            self.toast.show(text)
 
     # --- Tray and hotkeys ---
     def bring_up(self):

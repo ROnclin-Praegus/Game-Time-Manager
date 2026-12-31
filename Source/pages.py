@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QKeySequenceEdit, QLineEdit,
-                               QListWidget, QPlainTextEdit, QProgressBar, QScrollArea, QVBoxLayout, QWidget)
+                               QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 import stats
 from database import BASE_DIR
@@ -102,12 +102,6 @@ class DashboardPage(Page):
             box.addWidget(value)
             self.tiles.append(value)
             tiles.addWidget(frame)
-        self.goal_frame, box = card()
-        self.goal_title, self.goal_bar = label("", "muted"), QProgressBar(textVisible=False, maximum=1000)
-        self.goal_bar.setFixedHeight(12)
-        box.addWidget(self.goal_title)
-        box.addWidget(self.goal_bar)
-        tiles.addWidget(self.goal_frame)
         self.layout_.addLayout(tiles)
 
         self.layout_.addWidget(label("Recent sessions", "heading"))
@@ -176,15 +170,6 @@ class DashboardPage(Page):
         for tile, period in zip(self.tiles, periods):
             tile.setText(stats.format_short(stats.total_seconds(period)))
         self.recent.fill(rows[:10])
-        self.show_goal()
-
-    def show_goal(self):
-        kind, goal, played = self.window_.weekly_goal()
-        self.goal_frame.setVisible(kind != "none")
-        self.goal_title.setText(f"Weekly {kind}: {played / 3600:.1f} of {goal / 3600:g} h")
-        self.goal_bar.setValue(min(1000, int(1000 * played / goal)))
-        self.goal_bar.setProperty("over", kind == "limit" and played >= goal)
-        self.goal_bar.style().polish(self.goal_bar)
 
 
 class HistoryPage(Page):
@@ -569,8 +554,7 @@ class SettingsPage(Page):
         grid.addWidget(self._backup_card(), 0, 1)
         grid.addWidget(self._steam_card(), 1, 0)
         grid.addWidget(self._tray_card(), 1, 1)
-        grid.addWidget(self._goal_card(), 2, 0)
-        grid.addWidget(self._appearance_card(), 2, 1)
+        grid.addWidget(self._appearance_card(), 2, 0, 1, 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         area.setWidget(inner)
@@ -591,8 +575,6 @@ class SettingsPage(Page):
             switch.blockSignals(False)
         self.mode.setCurrentText(self.MODES[self.window_.steam_mode()])
         self.theme.setCurrentText(self.db.setting("theme", "Dark"))
-        self.goal_kind.setCurrentText(self.db.setting("goal_kind", "none"))
-        self.goal_hours.setText(self.db.setting("goal_hours", "10"))
         for name, field in self.keys.items():
             field.setKeySequence(QKeySequence(self.window_.hotkey(name)))
         self.show_steam_status()
@@ -754,34 +736,6 @@ class SettingsPage(Page):
             self.db.set_setting(name, keys)
             if self.window_.set_hotkeys():
                 self.window_.notify("Hotkey saved!", "green")
-
-    # --- Weekly goal ---
-    def _goal_card(self):
-        frame, box = card()
-        box.addWidget(label("Weekly goal", "heading"))
-        box.addWidget(label("A target to reach or a limit to stay under, from Monday to Sunday.", "muted", wrap=True))
-        self.goal_kind = ComboBox()
-        self.goal_kind.addItems(["none", "target", "limit"])
-        self.goal_hours = QLineEdit()
-        box.addWidget(self.goal_kind)
-        box.addWidget(label("Hours per week", "muted"))
-        box.addWidget(self.goal_hours)
-        box.addWidget(GlowButton("Save", self.save_goal, "green"))
-        box.addStretch()
-        return frame
-
-    def save_goal(self):
-        try:
-            hours = stats.parse_hours(self.goal_hours.text())
-        except ValueError:
-            hours = None
-        if not hours:
-            self.window_.notify("Hours per week must be a number above 0.", "red")
-            return
-        self.db.set_setting("goal_kind", self.goal_kind.currentText())
-        self.db.set_setting("goal_hours", f"{hours:g}")
-        self.db.set_setting("goal_told", "")
-        self.window_.notify("Weekly goal saved!", "green")
 
     # --- Appearance ---
     def _appearance_card(self):
