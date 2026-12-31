@@ -5,6 +5,10 @@
 
 Game Time Manager is a lightweight, local desktop application built in Python designed to help you track and manage the time you spend playing different games. It acts as an advanced stopwatch that saves your sessions to a database, allowing you to categorize your playtime with custom tags and view your complete gaming history. This is a vibe coded program what started as a joke to a AI to make a stopwatch what turned into motivation to replace my current tracker.
 
+This repository holds two apps:
+* `Game-Time-Manager`: the Windows app, with the ready-made `GameTimeManager.exe`.
+* `Game-Time-Manager-Companion-App`: the Android app that tracks a session on your phone and sends it to the Windows app, with the ready-made `GameTimeManager-Companion.apk`.
+
 ## Features Overview
 
 * **Automatic Steam Game Detection:** Automatically detects when you launch and exit games on Steam. The app retrieves the game name directly from Steam without needing any CMD or PowerShell commands, and can prompt you to track or start/stop automatically. You can toggle this on or off in Settings under "Steam"!
@@ -38,7 +42,9 @@ To run the Game Time Manager source files, you only need the following:
 * **Python 3.x** installed on your system.
 * **PySide6** (Qt) to draw and show the windows: `pip install PySide6-Essentials`
 
-Then run `python Source/GameTimeManager.py`. To run the tests, run `python -m unittest` in the `Source` folder.
+Then run `python Game-Time-Manager/Source/GameTimeManager.py`. To run the tests, run `python -m unittest` in the `Game-Time-Manager/Source` folder.
+
+To build the Android app, use JDK 17, the Android SDK and Gradle 8.10.2, and run `gradle assembleRelease` in the `Game-Time-Manager-Companion-App` folder.
 
 ## How to Run
 

@@ -225,6 +225,7 @@ Game_Time_Export.txt
 
 # Android app: builds, local settings and signing keys
 *.apk
+!/Game-Time-Manager-Companion-App/GameTimeManager-Companion.apk
 *.aab
 *.jks
 *.keystore
