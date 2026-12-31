@@ -2,24 +2,29 @@
 import os
 import sqlite3
 import time
+import webbrowser
 from datetime import datetime, timedelta
+from urllib.parse import quote_plus
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit,
-                               QListWidget, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtGui import QKeySequence
+from PySide6.QtWidgets import (QCompleter, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QKeySequenceEdit, QLineEdit,
+                               QListWidget, QPlainTextEdit, QProgressBar, QScrollArea, QVBoxLayout, QWidget)
 
 import stats
 from database import BASE_DIR
-from widgets import (ComboBox, DonutChart, GamePicker, GamerDialog, GlowButton, Switch, Table, TagPicker, TimerPanel, TimerRow,
-                     ask_name, card, confirm, inform, label)
+from widgets import (ComboBox, DonutChart, GamePicker, GamerDialog, GlowButton, Switch, Table, TagPicker,
+                     TimerPanel, TimerRow, ask_name, card, confirm, inform, label)
 
 ENTRY_HEADERS = ["Game", "Tags", "Start", "End", "Total"]
 ENTRY_WIDTHS = [0, 0, 170, 170, 120]
+STATUSES = ["Backlog", "Playing", "Finished", "Dropped"]
+HLTB = (("Main", "main story"), ("Extras", "main story and extras"), ("100%", "100%"))
 
 
 def game_field(dialog, db, title, value=""):
     field = dialog.add_field(title, value)
-    completer = QCompleter(db.games(), field)
+    completer = QCompleter(db.all_games(), field)
     completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
     completer.setFilterMode(Qt.MatchFlag.MatchContains)
     field.setCompleter(completer)
@@ -97,6 +102,12 @@ class DashboardPage(Page):
             box.addWidget(value)
             self.tiles.append(value)
             tiles.addWidget(frame)
+        self.goal_frame, box = card()
+        self.goal_title, self.goal_bar = label("", "muted"), QProgressBar(textVisible=False, maximum=1000)
+        self.goal_bar.setFixedHeight(12)
+        box.addWidget(self.goal_title)
+        box.addWidget(self.goal_bar)
+        tiles.addWidget(self.goal_frame)
         self.layout_.addLayout(tiles)
 
         self.layout_.addWidget(label("Recent sessions", "heading"))
@@ -165,6 +176,15 @@ class DashboardPage(Page):
         for tile, period in zip(self.tiles, periods):
             tile.setText(stats.format_short(stats.total_seconds(period)))
         self.recent.fill(rows[:10])
+        self.show_goal()
+
+    def show_goal(self):
+        kind, goal, played = self.window_.weekly_goal()
+        self.goal_frame.setVisible(kind != "none")
+        self.goal_title.setText(f"Weekly {kind}: {played / 3600:.1f} of {goal / 3600:g} h")
+        self.goal_bar.setValue(min(1000, int(1000 * played / goal)))
+        self.goal_bar.setProperty("over", kind == "limit" and played >= goal)
+        self.goal_bar.style().polish(self.goal_bar)
 
 
 class HistoryPage(Page):
@@ -315,22 +335,56 @@ class GamesPage(Page):
         row = QHBoxLayout()
         row.setSpacing(16)
         self.picker = GamePicker()
-        self.picker.picked.connect(self.show_dlcs)
-        row.addWidget(self.picker)
+        self.picker.picked.connect(self.show_game)
+        self.filter = ComboBox()
+        self.filter.addItems(["All games", *STATUSES])
+        self.filter.activated.connect(self.refresh)
+        side = QVBoxLayout()
+        side.addWidget(self.filter)
+        side.addWidget(self.picker, 1)
+        side.addWidget(GlowButton("+ Add to backlog", self.add_game, "green"))
+        row.addLayout(side)
         frame, box = card()
+        self.status = ComboBox()
+        self.status.addItems(["No status", *STATUSES])
+        self.status.setMinimumWidth(130)
+        self.status.activated.connect(self.set_status)
+        self.hours = [QLineEdit(placeholderText="-") for _ in HLTB]
+        hours = QHBoxLayout()
+        hours.addWidget(label("Hours", "muted"))
+        for (title, _), field in zip(HLTB, self.hours):
+            field.setFixedWidth(62)
+            field.setAccessibleName(f"Hours to beat: {title}")
+            field.editingFinished.connect(self.save_hours)
+            hours.addWidget(label(title, "muted"))
+            hours.addWidget(field)
+        hours.addStretch()
+        self.progress = label("", "pink", wrap=True)
         self.title = label("", "heading", wrap=True)
         self.list = QListWidget()
         self.find = GlowButton("Get from Steam", self.find_dlcs)
         self.window_.steam.dlcs_found.connect(self.pick_dlcs)
         top = QHBoxLayout()
         top.addWidget(self.title, 1)
-        top.addWidget(self.find)
+        top.addWidget(self.status)
         box.addLayout(top)
+        box.addLayout(hours)
+        look_up = QHBoxLayout()
+        look_up.addWidget(self.progress, 1)
+        look_up.addWidget(GlowButton("HowLongToBeat", self.open_hltb, "pink"))
+        box.addLayout(look_up)
+        dlc_row = QHBoxLayout()
+        dlc_row.addWidget(label("DLCs", "heading"), 1)
+        dlc_row.addWidget(self.find)
+        box.addLayout(dlc_row)
         box.addWidget(self.list, 1)
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
-        buttons.addWidget(GlowButton("▲ Up", lambda: self.move(-1), "muted"))
-        buttons.addWidget(GlowButton("▼ Down", lambda: self.move(1), "muted"))
+        for text, name, step in (("▲", "Move up", -1), ("▼", "Move down", 1)):
+            button = GlowButton(text, lambda step=step: self.move(step), "muted")
+            button.setToolTip(name)
+            button.setAccessibleName(name)
+            buttons.addWidget(button)
         buttons.addStretch()
         buttons.addWidget(GlowButton("Add", self.add, "green"))
         buttons.addWidget(GlowButton("Edit", self.edit))
@@ -340,12 +394,66 @@ class GamesPage(Page):
         self.layout_.addLayout(row, 1)
 
     def refresh(self):
-        self.picker.set_games(self.db.games())
+        statuses, wanted = self.db.game_statuses(), self.filter.currentText()
+        self.picker.set_games([game for game in self.db.all_games()
+                               if self.filter.currentIndex() == 0 or statuses.get(game) == wanted])
+
+    def show_game(self, game):
+        self.title.setText(game or "No games here yet")
+        status, *hours = self.db.game_info(game)
+        self.status.setCurrentText(status or "No status")
+        for field, value in zip(self.hours, hours):
+            field.setText("" if value is None else f"{value:g}")
+        for widget in (self.status, *self.hours):
+            widget.setEnabled(bool(game))
+        self.show_progress(game, hours)
+        self.show_dlcs(game)
+
+    def show_progress(self, game, hours):
+        played = stats.total_seconds(row for row in self.db.history() if row[1] == game) / 3600
+        parts = [f"{100 * played / value:.0f}% of {title}" for (_, title), value in zip(HLTB, hours) if value]
+        self.progress.setText(" · ".join([f"Played {played:.1f} h", *parts]) if game else "")
 
     def show_dlcs(self, game):
-        self.title.setText(f"DLCs for {game}" if game else "No games in your history yet")
         self.list.clear()
         self.list.addItems(self.db.dlcs(game))
+
+    def set_status(self):
+        chosen = self.status.currentText() if self.status.currentIndex() else ""
+        self.db.set_status(self.picker.current(), chosen)
+        self.refresh()
+
+    def save_hours(self):
+        game = self.picker.current()
+        try:
+            hours = [stats.parse_hours(field.text()) for field in self.hours]
+        except ValueError as error:
+            self.window_.notify(str(error), "red")
+            return
+        if game and hours != list(self.db.game_info(game)[1:]):
+            self.db.set_hours(game, *hours)
+            self.show_progress(game, hours)
+
+    def open_hltb(self):
+        # HowLongToBeat has no public API and forbids reading its pages automatically, so the hours are typed in
+        if self.picker.current():
+            webbrowser.open(f"https://howlongtobeat.com/?q={quote_plus(self.picker.current())}")
+            self.window_.notify("Type the hours from the page into the fields.")
+
+    def add_game(self):
+        added = []
+
+        def save(name):
+            if name in self.db.all_games():
+                return "This game is already in the list."
+            self.db.set_status(name, "Backlog")
+            added.append(name)
+
+        if ask_name(self.window_, "Add to backlog", "Game name", save):
+            self.filter.setCurrentIndex(0)
+            self.picker.search.clear()
+            self.refresh()
+            self.picker.select(added[0])
 
     def find_dlcs(self):
         game = self.picker.current()
@@ -353,7 +461,7 @@ class GamesPage(Page):
         if appid is None:
             inform(self.window_, "No Steam ID yet", f"The Steam ID of '{game}' is not known yet.\n\nTurn on Steam "
                                                     "detection in Settings and start the game once from Steam. The ID "
-                                                    "is then saved." if game else "Track a game first.")
+                                                    "is then saved." if game else "Add a game first.")
             return
         self.find.setEnabled(False)
         self.find.setText("Searching...")
@@ -410,7 +518,7 @@ class GamesPage(Page):
     def add(self):
         game = self.picker.current()
         if not game:
-            self.window_.notify("Track a game first, then add its DLCs.", "red")
+            self.window_.notify("Add a game first, then its DLCs.", "red")
         elif ask_name(self.window_, "Add DLC", f"DLC name for {game}", lambda name: self._save(self.db.add_dlc, name)):
             self.show_dlcs(game)
 
@@ -460,7 +568,9 @@ class SettingsPage(Page):
         grid.addWidget(self._tags_card(), 0, 0)
         grid.addWidget(self._backup_card(), 0, 1)
         grid.addWidget(self._steam_card(), 1, 0)
-        grid.addWidget(self._appearance_card(), 1, 1)
+        grid.addWidget(self._tray_card(), 1, 1)
+        grid.addWidget(self._goal_card(), 2, 0)
+        grid.addWidget(self._appearance_card(), 2, 1)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         area.setWidget(inner)
@@ -474,12 +584,17 @@ class SettingsPage(Page):
         self.path.setText(self.db.setting("backup_path", ""))
         self.last_backup.setText(f"Last successful backup: {self.db.setting('last_backup', 'Never')}")
         for switch, on in ((self.detect, self.db.setting("steam_detection") == "1"),
-                           (self.auto_stop, self.db.setting("steam_auto_stop", "1") != "0")):
+                           (self.auto_stop, self.db.setting("steam_auto_stop", "1") != "0"),
+                           (self.to_tray, self.db.setting("close_to_tray") == "1")):
             switch.blockSignals(True)
             switch.setChecked(on)
             switch.blockSignals(False)
         self.mode.setCurrentText(self.MODES[self.window_.steam_mode()])
         self.theme.setCurrentText(self.db.setting("theme", "Dark"))
+        self.goal_kind.setCurrentText(self.db.setting("goal_kind", "none"))
+        self.goal_hours.setText(self.db.setting("goal_hours", "10"))
+        for name, field in self.keys.items():
+            field.setKeySequence(QKeySequence(self.window_.hotkey(name)))
         self.show_steam_status()
 
     # --- Tags ---
@@ -584,7 +699,9 @@ class SettingsPage(Page):
             inform(self.window_, "Restore failed", str(error))
         else:
             self.window_.notify("Backup restored!", "green")
+        self.window_.timers.store()  # the backup brought its own open timers
         self.window_.apply_theme()
+        self.window_.set_hotkeys()
         self.window_.refresh()
 
     # --- Steam ---
@@ -612,6 +729,59 @@ class SettingsPage(Page):
 
     def show_steam_status(self):
         self.steam_status.setText(self.window_.steam.describe())
+
+    # --- Tray and hotkeys ---
+    def _tray_card(self):
+        frame, box = card()
+        box.addWidget(label("Tray & hotkeys", "heading"))
+        self.to_tray = Switch("Keep running in the tray when closed", False,
+                              lambda on: self.db.set_setting("close_to_tray", "1" if on else "0"))
+        box.addWidget(self.to_tray)
+        box.addWidget(label("Hotkeys work while a game is in front. Click a field and press the keys.", "muted",
+                            wrap=True))
+        self.keys = {}
+        for name, title in (("hotkey_switch", "Switch to the next timer"), ("hotkey_pause", "Pause or resume")):
+            field = self.keys[name] = QKeySequenceEdit(maximumSequenceLength=1, clearButtonEnabled=True)
+            field.editingFinished.connect(lambda name=name: self.save_hotkey(name))
+            box.addWidget(label(title, "muted"))
+            box.addWidget(field)
+        box.addStretch()
+        return frame
+
+    def save_hotkey(self, name):
+        keys = self.keys[name].keySequence().toString()
+        if keys != self.window_.hotkey(name):
+            self.db.set_setting(name, keys)
+            if self.window_.set_hotkeys():
+                self.window_.notify("Hotkey saved!", "green")
+
+    # --- Weekly goal ---
+    def _goal_card(self):
+        frame, box = card()
+        box.addWidget(label("Weekly goal", "heading"))
+        box.addWidget(label("A target to reach or a limit to stay under, from Monday to Sunday.", "muted", wrap=True))
+        self.goal_kind = ComboBox()
+        self.goal_kind.addItems(["none", "target", "limit"])
+        self.goal_hours = QLineEdit()
+        box.addWidget(self.goal_kind)
+        box.addWidget(label("Hours per week", "muted"))
+        box.addWidget(self.goal_hours)
+        box.addWidget(GlowButton("Save", self.save_goal, "green"))
+        box.addStretch()
+        return frame
+
+    def save_goal(self):
+        try:
+            hours = stats.parse_hours(self.goal_hours.text())
+        except ValueError:
+            hours = None
+        if not hours:
+            self.window_.notify("Hours per week must be a number above 0.", "red")
+            return
+        self.db.set_setting("goal_kind", self.goal_kind.currentText())
+        self.db.set_setting("goal_hours", f"{hours:g}")
+        self.db.set_setting("goal_told", "")
+        self.window_.notify("Weekly goal saved!", "green")
 
     # --- Appearance ---
     def _appearance_card(self):

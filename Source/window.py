@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import webbrowser
+from datetime import datetime
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
 from PySide6.QtNetwork import QHostAddress, QTcpServer
@@ -10,15 +11,17 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, 
 
 import theme
 from pages import DashboardPage, GamesPage, HistoryPage, ReportPage, SettingsPage, StatsPage
-from stats import format_clock, split_tags
+from stats import filter_history, format_clock, split_tags, total_seconds, week_start
 from steam import SteamWatcher
 from tracker import Timers
+from tray import Hotkeys, Toast, Tray
 from widgets import GamerDialog, GlowButton, TagPicker, choose, glyph_icon, label
 
 VERSION = "v2.0.0"
 IPC_PORT = 54321
 PAGES = [("Dashboard", "\ue80f", DashboardPage), ("History", "\ue81c", HistoryPage), ("Stats", "\ue9d2", StatsPage),
          ("Games", "\ue7fc", GamesPage), ("Report", "\ue8a5", ReportPage), ("Settings", "\ue713", SettingsPage)]
+HOTKEYS = {"hotkey_switch": "Ctrl+Shift+F9", "hotkey_pause": "Ctrl+Shift+F10"}
 
 
 class MainWindow(QMainWindow):
@@ -29,6 +32,9 @@ class MainWindow(QMainWindow):
         self.steam = SteamWatcher(db, self)
         self.pre_game = None
         self.slide = None
+        self.in_tray = self.quitting = False
+        self.toast, self.hotkeys = Toast(), Hotkeys()
+        self.tray = Tray(self)
         self.setWindowTitle("Game Time Manager")
         self.setMinimumSize(1000, 670)
         room = self.screen().availableSize()
@@ -69,6 +75,13 @@ class MainWindow(QMainWindow):
         self.server = QTcpServer(self)
         self.server.newConnection.connect(self._on_connection)
         self.server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), port)
+        self.tray.show()
+        self.set_hotkeys()
+        recovered = self.timers.recover()
+        if recovered:
+            self.notify(f"The app was not closed normally. Recovered {recovered} open timer(s), now paused.", "green")
+        self.minute = QTimer(self, interval=60_000, timeout=self._on_minute)
+        self.minute.start()
         QTimer.singleShot(1000, self, self.check_backup)
 
     # --- Layout ---
@@ -111,6 +124,7 @@ class MainWindow(QMainWindow):
         self.logo.setText(f'<span style="font-size:25px; font-weight:700; line-height:90%">GAME '
                           f'<span style="color:{c["cyan"]}">TIME</span><br>MANAGER</span>')
         self.setWindowIcon(glyph_icon("\ue7fc", c["cyan"], 32))
+        self.tray.setIcon(self.windowIcon())
         self._show_nav_icons()
 
     def _show_nav_icons(self):
@@ -161,6 +175,73 @@ class MainWindow(QMainWindow):
         self.refresh()
         self.notify("Time saved!", "green")
 
+    def _on_minute(self):
+        if self.timers.running:
+            self.timers.store()
+            self.check_goal()
+
+    # --- Weekly goal ---
+    def weekly_goal(self):
+        """(kind, goal in seconds, played seconds this week); kind is none, target or limit."""
+        rows = filter_history(self.db.history(), week_start(datetime.now()))
+        played = total_seconds(rows) + sum(t.elapsed for t in self.timers.items)
+        return self.db.setting("goal_kind", "none"), float(self.db.setting("goal_hours", "10")) * 3600, played
+
+    def check_goal(self):
+        """Say once a week that the target or limit is reached."""
+        self.pages[0].show_goal()
+        kind, goal, played = self.weekly_goal()
+        week = week_start(datetime.now()).strftime("%Y-%m-%d")
+        if kind != "none" and played >= goal and self.db.setting("goal_told") != week:
+            self.db.set_setting("goal_told", week)
+            text = f"Weekly {kind} of {goal / 3600:g} hours reached!"
+            self.notify(text, "red" if kind == "limit" else "green")
+            self.toast.show(text)
+
+    # --- Tray and hotkeys ---
+    def bring_up(self):
+        self.in_tray = False
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def new_timer(self):
+        self.bring_up()
+        self.go_to(0)
+        self.pages[0].new_timer()
+
+    def quit(self):
+        self.quitting = True
+        self.bring_up()  # the question about unsaved time needs a visible window
+        self.close()
+        self.quitting = False
+
+    def hotkey(self, name):
+        return self.db.setting(name, HOTKEYS[name])
+
+    def set_hotkeys(self):
+        """Bind the hotkeys from the settings. Returns False when one of them does not work."""
+        actions = {"hotkey_switch": self._on_switch_key, "hotkey_pause": self._on_pause_key}
+        failed = [self.hotkey(name) for number, name in enumerate(HOTKEYS, 1)
+                  if not self.hotkeys.set(number, self.hotkey(name), actions[name])]
+        if failed:
+            self.notify(f"Hotkey not available: {', '.join(failed)}. Choose another one in Settings.", "red")
+        return not failed
+
+    def _on_switch_key(self):
+        self.timers.switch()
+        self._toast_timer()
+
+    def _on_pause_key(self):
+        self.timers.toggle()
+        self._toast_timer()
+
+    def _toast_timer(self):
+        timer = self.timers.current
+        self.toast.show(f"{'● Tracking' if timer.running else 'II Paused'}  {timer.name}  "
+                        f"{format_clock(timer.elapsed)[:-3]}" if timer else "No open timers")
+
     # --- Pre-game tracker ---
     def open_pre_game(self, game, steam_appid=None):
         if self.pre_game:
@@ -183,9 +264,10 @@ class MainWindow(QMainWindow):
             self.pre_game = None
             dialog.deleteLater()
             if result:
-                self.show()
+                if not self.in_tray:
+                    self.show()
                 self.timers.start_game(game, tags.text(), steam_appid)
-            elif not self.isVisible():
+            elif not self.isVisible() and not self.in_tray:
                 QApplication.quit()
 
         dialog.finished.connect(finished)
@@ -234,7 +316,9 @@ class MainWindow(QMainWindow):
     def run_command(self, args):
         command, game, tags = (args + ["", ""])[:3]
         command = command.lower()
-        if command == "launch":
+        if command == "show":
+            self.bring_up()
+        elif command == "launch":
             self.open_pre_game(game)
         elif command == "start":
             known = {tag.lower(): tag for tag in self.db.tags()}
@@ -273,6 +357,15 @@ class MainWindow(QMainWindow):
 
     # --- Closing ---
     def closeEvent(self, event):
+        if QApplication.instance().isSavingSession():  # Windows shuts down: the timers come back at the next start
+            self.timers.store()
+            event.accept()
+            return
+        if not self.quitting and self.db.setting("close_to_tray") == "1" and self.tray.isSystemTrayAvailable():
+            event.ignore()
+            self.in_tray = True
+            self.hide()
+            return
         if self.timers.items:
             answer = choose(self, "Unsaved time", "You have an active timer or unsaved time.\nWhat would you like to do?",
                             [("cancel", "Cancel", "muted"), ("discard", "Discard & exit", "red"),
@@ -282,5 +375,8 @@ class MainWindow(QMainWindow):
                 return
             if answer == "save":
                 self.timers.save(self.timers.items)
+            else:
+                self.timers.clear()
         event.accept()
+        self.tray.hide()
         QApplication.quit()

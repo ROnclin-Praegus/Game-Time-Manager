@@ -66,6 +66,16 @@ QPushButton[timer="true"]:checked { background: $cyan_fill; border-color: $cyan;
 QPushButton[chip="true"] { background: $field; border: 1px solid $line; color: $muted; padding: 7px 12px; }
 QPushButton[chip="true"]:hover, QPushButton[chip="true"]:focus { border-color: $pink; }
 QPushButton[chip="true"]:checked { background: $pink_hover; border-color: $pink; color: $text; }
+QMenu { background: $panel; border: 1px solid $cyan; padding: 6px; }
+QMenu::item { padding: 8px 26px; border-radius: 4px; }
+QMenu::item:selected { background: $cyan_hover; }
+QMenu::item:checked { color: $green; }
+QMenu::separator { height: 1px; background: $line; margin: 5px 8px; }
+#toast { background: $panel; border: 2px solid $green; border-radius: 6px; padding: 12px 18px; font-size: 16px;
+    font-weight: 700; }
+QProgressBar { background: $field; border: 1px solid $line; border-radius: 4px; }
+QProgressBar::chunk { background: $cyan; border-radius: 3px; }
+QProgressBar[over="true"]::chunk { background: $red; }
 QToolTip { background: $panel; color: $text; border: 1px solid $cyan; }
 """)
 BUTTON = Template("""

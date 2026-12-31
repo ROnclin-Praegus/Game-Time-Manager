@@ -3,12 +3,14 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import stats
 import steam
 from database import Database
 from tracker import Timers
+from tray import windows_keys
 
 
 class CoreTest(unittest.TestCase):
@@ -62,6 +64,52 @@ class CoreTest(unittest.TestCase):
         self.assertEqual((len(timers.items), len(self.db.history())), (1, 3))
         timers.discard(timers.current)
         self.assertEqual(timers.save(timers.items), 0)
+
+    def test_crash_recovery(self):
+        timers = Timers(self.db)
+        timers.start("G", "story", steam_appid=7)
+        timers.current._since -= 60
+        timers.start("G", "dlc")
+        timers.store()  # and then the app dies
+
+        recovered = Timers(self.db)
+        self.assertEqual(recovered.recover(), 2)
+        story, dlc = recovered.items
+        self.assertEqual((story.tags, story.steam_appid, int(story.elapsed)), ("story", 7, 60))
+        self.assertEqual((recovered.running, recovered.current, bool(dlc.ended)), ([], dlc, True))
+        recovered.switch()
+        self.assertEqual(recovered.running, [story])
+        recovered.save(recovered.items)
+        self.assertEqual(Timers(self.db).recover(), 0)
+
+        recovered.start("G")
+        recovered.clear()
+        self.assertEqual(self.db.open_timers(), [])
+
+    def test_backlog(self):
+        self.db.add_entry("Played", "", "02/01/2026 10:00:00", "", "01:00:00.00")
+        self.db.set_status("Planned", "Backlog")
+        self.assertEqual(self.db.all_games(), ["Planned", "Played"])
+        self.db.set_hours("Planned", 10, None, 20.5)
+        timers = Timers(self.db)
+        timers.start("Planned")
+        self.assertEqual(self.db.game_info("Planned"), ("Playing", 10, None, 20.5))
+        self.db.set_status("Planned", "")
+        self.assertEqual(self.db.all_games(), ["Played"])
+
+    def test_hours_and_week(self):
+        for text, hours in (("12½", 12.5), ("12,5 h", 12.5), ("60 Hours", 60), ("½", 0.5), (" ", None)):
+            self.assertEqual(stats.parse_hours(text), hours)
+        for bad in ("-1", "abc", "1.2.3", "nan"):
+            with self.assertRaises(ValueError):
+                stats.parse_hours(bad)
+        self.assertEqual(stats.week_start(datetime(2027, 1, 3, 23, 59)), datetime(2026, 12, 28))
+
+    def test_hotkeys(self):
+        self.assertEqual(windows_keys("Ctrl+Shift+F9"), (6, 0x78))
+        self.assertEqual(windows_keys("Alt+S"), (1, 0x53))
+        for bad in ("S", "Shift+S", "", "Ctrl+Left"):  # plain letters would stop working in every program
+            self.assertIsNone(windows_keys(bad))
 
     def test_swap_dlcs(self):
         for name in ("one", "two", "three"):

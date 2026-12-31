@@ -27,6 +27,12 @@ class Database:
             c.execute("CREATE TABLE IF NOT EXISTS dlcs (id INTEGER PRIMARY KEY AUTOINCREMENT, game_name TEXT, "
                       "dlc_name TEXT, UNIQUE(game_name, dlc_name))")
             c.execute("CREATE TABLE IF NOT EXISTS steam_cache (appid INTEGER PRIMARY KEY, game_name TEXT)")
+            # Timers that are not saved yet, kept here in case the app or the computer stops
+            c.execute("CREATE TABLE IF NOT EXISTS open_timers (game TEXT, tags TEXT, steam_appid INTEGER, "
+                      "started TEXT, ended TEXT, elapsed REAL)")
+            # Backlog status, and hours to beat for the story, story plus extras and everything
+            c.execute("CREATE TABLE IF NOT EXISTS games (name TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT '', "
+                      "main REAL, extra REAL, full REAL)")
             # Databases from the first releases miss these columns
             columns = [row[1] for row in c.execute("PRAGMA table_info(history)")]
             for column in ("game_name", "tags"):
@@ -63,6 +69,39 @@ class Database:
     def games(self):
         return [r[0] for r in self._rows("SELECT DISTINCT game_name FROM history WHERE game_name IS NOT NULL "
                                          "AND game_name != '' ORDER BY game_name")]
+
+    def all_games(self):
+        """Played games, and games that only have a backlog status."""
+        planned = [r[0] for r in self._rows("SELECT name FROM games WHERE status != ''")]
+        return sorted({*self.games(), *planned}, key=str.lower)
+
+    def game_info(self, name):
+        """(status, main, extra, full); hours are None when unknown."""
+        rows = self._rows("SELECT status, main, extra, full FROM games WHERE name = ?", name)
+        return rows[0] if rows else ("", None, None, None)
+
+    def game_statuses(self):
+        return dict(self._rows("SELECT name, status FROM games"))
+
+    def set_status(self, name, status):
+        self._write("INSERT INTO games (name, status) VALUES (?, ?) ON CONFLICT(name) DO UPDATE "
+                    "SET status = excluded.status", name, status)
+
+    def set_hours(self, name, main, extra, full):
+        self._write("INSERT INTO games (name, main, extra, full) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE "
+                    "SET main = excluded.main, extra = excluded.extra, full = excluded.full", name, main, extra, full)
+
+    def start_playing(self, name):
+        self._write("UPDATE games SET status = 'Playing' WHERE name = ? AND status = 'Backlog'", name)
+
+    # --- Open timers, for crash recovery ---
+    def open_timers(self):
+        return self._rows("SELECT game, tags, steam_appid, started, ended, elapsed FROM open_timers ORDER BY rowid")
+
+    def save_open_timers(self, rows):
+        with self.conn as c:
+            c.execute("DELETE FROM open_timers")
+            c.executemany("INSERT INTO open_timers VALUES (?, ?, ?, ?, ?, ?)", rows)
 
     def export(self, path):
         rows = self.history()

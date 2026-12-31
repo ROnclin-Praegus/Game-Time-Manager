@@ -17,6 +17,11 @@ class Timer:
         self._elapsed = self._since = 0
 
     @property
+    def name(self):
+        """Tags first: they tell timers of one game apart when the text is cut off."""
+        return " · ".join(filter(None, (self.tags, self.game or "Unnamed session")))
+
+    @property
     def elapsed(self):
         return time.time() - self._since if self.running else self._elapsed
 
@@ -42,6 +47,23 @@ class Timers(QObject):
         self.db = db
         self.items = []
         self.current = None  # the timer on the big clock
+        self.changed.connect(self.store)
+
+    def store(self):
+        """Keep the open timers in the database, so a crash costs at most the time since the last call."""
+        now = time.strftime(STAMP)
+        self.db.save_open_timers([(t.game, t.tags, t.steam_appid, t.started, now if t.running else t.ended, t.elapsed)
+                                  for t in self.items])
+
+    def recover(self):
+        """Bring back, paused, the timers that were open when the app stopped. Returns how many."""
+        for game, tags, steam_appid, started, ended, elapsed in self.db.open_timers():
+            timer = Timer(game, tags, steam_appid)
+            timer.started, timer.ended, timer._elapsed = started, ended, elapsed
+            self.items.append(timer)
+        if self.items:
+            self.select(self.items[-1])
+        return len(self.items)
 
     @property
     def running(self):
@@ -69,6 +91,7 @@ class Timers(QObject):
             steam_appid = next((t.steam_appid for t in self.items if t.game == game), None)
         timer = Timer(game, tags, steam_appid)
         self.items.append(timer)
+        self.db.start_playing(game)
         self.resume(timer)
 
     def start_game(self, game, tags="", steam_appid=None):
@@ -90,6 +113,15 @@ class Timers(QObject):
         timer.stop()
         self.changed.emit()
 
+    def toggle(self):
+        if self.current:
+            self.stop(self.current) if self.current.running else self.resume(self.current)
+
+    def switch(self):
+        """Go to the next open timer."""
+        if self.items:
+            self.resume(self.items[(self.items.index(self.current) + 1) % len(self.items)])
+
     def save(self, timers):
         """Save and close these timers. Returns how many there were."""
         timers = list(timers)
@@ -105,4 +137,9 @@ class Timers(QObject):
         self.items.remove(timer)
         if timer is self.current:
             self.current = (self.running or self.items or [None])[-1]
+        self.changed.emit()
+
+    def clear(self):
+        self.items.clear()
+        self.current = None
         self.changed.emit()

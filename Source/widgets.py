@@ -228,9 +228,7 @@ class TimerRow(QWidget):
         room = self.pick.width() - 26
         metrics = self.pick.fontMetrics()
         clock = format_clock(timer.elapsed)[:-3]
-        # Tags first: they tell timers of one game apart when the text is cut off
-        name = " · ".join(filter(None, (timer.tags, timer.game or "Unnamed session")))
-        name = metrics.elidedText(name, Qt.TextElideMode.ElideRight, room).replace("&", "&&")
+        name = metrics.elidedText(timer.name, Qt.TextElideMode.ElideRight, room).replace("&", "&&")
         self.pick.setText(f"{name}\n{'●' if timer.running else 'II'} {clock}")
 
     def resizeEvent(self, event):
@@ -367,6 +365,10 @@ class GamePicker(QFrame):
     def current(self):
         item = self.list.currentItem()
         return item.text() if item else ""
+
+    def select(self, game):
+        for item in self.list.findItems(game, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchCaseSensitive):
+            self.list.setCurrentItem(item)
 
     def set_games(self, games):
         keep = self.current()

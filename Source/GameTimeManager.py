@@ -1,4 +1,5 @@
 """Game Time Manager. Run without arguments for the window, or see the README for the commands."""
+import ctypes
 import json
 import socket
 import sys
@@ -7,10 +8,13 @@ import sys
 def send_to_running_app(args, port):
     """Pass a command to the open app. False when no app is running."""
     try:
-        connection = socket.create_connection(("127.0.0.1", port), timeout=5)
+        connection = socket.create_connection(("127.0.0.1", port), timeout=0.5)
     except OSError:
         return False
     with connection:
+        connection.settimeout(5)
+        if sys.platform == "win32":
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # let the open app come to the front
         connection.sendall(json.dumps(args).encode("utf-8"))
         try:
             connection.recv(16)
@@ -25,7 +29,8 @@ def main():
         args = ["launch", " ".join(args)]
 
     from window import IPC_PORT, MainWindow
-    if args and send_to_running_app(args, IPC_PORT):
+    # A second copy would write to the same database, so it only shows the one that is open
+    if send_to_running_app(args or ["show"], IPC_PORT):
         return 0
 
     from PySide6.QtWidgets import QApplication

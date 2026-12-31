@@ -1,6 +1,6 @@
 """Time parsing, filtering, totals and the timeline report. No database or window code."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 STAMP = "%d/%m/%Y %H:%M:%S"
 
@@ -26,6 +26,20 @@ def format_clock(seconds):
 def format_short(seconds):
     seconds = int(seconds)
     return f"{seconds // 3600}h {seconds // 60 % 60}m {seconds % 60}s"
+
+
+def week_start(now):
+    return (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def parse_hours(text):
+    """Hours as typed or copied from HowLongToBeat ('12', '12.5', '12,5', '12½'); None when empty."""
+    text = re.sub(r"\s*(hours?|h)$", "", text.strip(), flags=re.IGNORECASE).replace(",", ".").replace("½", ".5")
+    if not text:
+        return None
+    if not re.fullmatch(r"\d*\.?\d+", text):
+        raise ValueError("Hours must be a number, such as 12.5.")
+    return float(text)
 
 
 def split_tags(tags):
