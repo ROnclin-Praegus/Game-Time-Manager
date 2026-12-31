@@ -26,7 +26,7 @@ Game Time Manager is a lightweight, local desktop application built in Python de
 * **Dashboard:** See the running timer, your playtime for today, the last 7 days and all time, and your latest sessions at a glance.
 * **Export Functionality:** Export your entire gaming history to a clean, readable text file (`Game_Time_Export.txt`) with a single click.
 * **Command Line Interface (CLI) Support:** Control your timer without opening the window! You can start and stop the tracker via terminal commands.
-* **Phone Sessions:** Receive sessions from the Android companion app over your home network. Switch it on in Settings under **Phone app** and fill in the address and key shown there on the phone.
+* **Phone Sessions:** Receive sessions from the Android companion app over your home network. Switch it on in Settings under **Phone app** and fill in the address and key shown there on the phone. The phone can also read your games, DLCs and tags.
 * **Pizza Button:** A very important, dedicated button to send a Pizza Hawaii to Nicolaï.
 
 ## Requirements
@@ -82,6 +82,7 @@ Off by default. While **Receive sessions from the phone app** is on and the app 
 
 Every request needs the header `Authorization: Bearer <key>`.
 * `GET /api/status` answers `{"status": "ok"}`.
+* `GET /api/library` answers `{"games": [{"name": "Hades", "dlcs": ["..."]}], "tags": ["Solo"]}` with all games, their DLCs in your order, and all tags. It is always the full list, so the phone can replace its own.
 * `POST /api/time-entries` takes a JSON array of sessions and answers `{"saved": ["<id>", ...]}` with every session that is stored. A session that is sent again is not stored twice. A session that is not valid is left out of the answer. A request can be up to 1 MB.
 
 ```json

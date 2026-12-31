@@ -157,6 +157,15 @@ class CoreTest(unittest.TestCase):
         for key in ("", "K", "Bearer k", "Bearer é"):
             self.assertEqual(post([third], key)[0], 401)
         self.assertEqual(phone.answer("GET", "/api/status", "Bearer K", b""), (200, {"status": "ok"}))
+        self.db.set_status("Celeste", "Backlog")
+        for name in ("Second", "First"):
+            self.db.add_dlc("Hades", name)
+        self.db.swap_dlcs("Hades", "Second", "First")
+        self.db.add_tag("Solo")
+        self.assertEqual(phone.answer("GET", "/api/library", "Bearer K", b""), (200, {
+            "games": [{"name": "Celeste", "dlcs": []}, {"name": "Hades", "dlcs": ["First", "Second"]}],
+            "tags": ["Solo"]}))
+        self.assertEqual(phone.answer("GET", "/api/library", "Bearer x", b"")[0], 401)
         self.assertEqual(phone.answer("GET", "/api/other", "Bearer K", b"")[0], 404)
         self.db.set_setting("api_key", "")
         self.assertEqual(post([third], "Bearer ")[0], 401)

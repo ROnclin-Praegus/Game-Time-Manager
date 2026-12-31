@@ -1,4 +1,7 @@
-"""HTTP API that receives sessions from the phone app over the home network. Off until switched on in Settings."""
+"""HTTP API for the phone app on the home network: receives sessions, gives the games, DLCs and tags.
+
+Off until switched on in Settings.
+"""
 import hmac
 import json
 import secrets
@@ -76,6 +79,9 @@ class PhoneApi(QObject):
             return 401, {"error": "Wrong or missing key."}
         if (method, path) == ("GET", "/api/status"):
             return 200, {"status": "ok"}
+        if (method, path) == ("GET", "/api/library"):
+            return 200, {"games": [{"name": game, "dlcs": self.db.dlcs(game)} for game in self.db.all_games()],
+                         "tags": self.db.tags()}
         if (method, path) != ("POST", "/api/time-entries"):
             return 404, {"error": "Unknown address."}
         try:
